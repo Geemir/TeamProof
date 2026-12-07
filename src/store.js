@@ -5,7 +5,7 @@ import { sampleProject } from './proof.js'
 
 export const newToken = () => randomBytes(24).toString('base64url')
 
-export function openProjectStore(file) {
+export function openProjectStore(file, initialProject) {
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
 
   function write(value) {
@@ -15,10 +15,11 @@ export function openProjectStore(file) {
   }
 
   if (!existsSync(file)) {
-    const project = sampleProject()
+    const project = initialProject ?? sampleProject()
     write({
       ownerToken: newToken(),
       ownerId: randomUUID(),
+      organization: { id: randomUUID(), name: project.name },
       memberTokens: Object.fromEntries(project.members.map(member => [member.id, newToken()])),
       project,
       payment: { pending: false, unlocked: false },
@@ -27,6 +28,8 @@ export function openProjectStore(file) {
   }
 
   let state = JSON.parse(readFileSync(file, 'utf8'))
+  // 旧试单仍使用原组织者和成员凭证。下次写入时一并保存组织字段。
+  state.organization ??= { id: state.ownerId, name: state.project.name }
   return {
     read: () => state,
     update(edit) {

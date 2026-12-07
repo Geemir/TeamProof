@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { previewKey, status } from './proof.js'
+import { markArt } from '../web/studio-render.js'
 
 export const colors = {
   indigo: { label: '靛蓝', ink: '#353d73' },
@@ -14,6 +15,7 @@ export function freezeSnapshot(project, date = new Date()) {
     garment: project.garment,
     color: colors[project.color].label,
     ink: colors[project.color].ink,
+    badge: project.badge ?? 'none',
     frozenAt: date.toISOString(),
     members: project.members.map(member => ({
       id: member.id,
@@ -51,9 +53,11 @@ export function deliveryFiles(snapshot) {
     const nickname = escape(member.nickname)
     const length = Math.max(1, [...member.nickname].length)
     const fontSize = Math.min(16, 150 / length)
+    const badge = ['shield','disc'].includes(snapshot.badge)
+      ? '<g transform="translate(120 50) scale(.18)">' + markArt(snapshot.badge,'white') + '</g>' : ''
     return `<article><svg viewBox="0 0 240 190" role="img" aria-label="${nickname} 的背印预览">
       <path fill="${escape(snapshot.ink)}" d="M87 18 Q120 36 153 18 L194 35 226 67 202 98 174 79 174 170 66 170 66 79 38 98 14 67 46 35Z"/>
-      <text x="120" y="76" text-anchor="middle" fill="white" font-size="${fontSize}">${nickname}</text>
+      ${badge}<text x="120" y="76" text-anchor="middle" fill="white" font-size="${fontSize}">${nickname}</text>
       <text x="120" y="127" text-anchor="middle" fill="white" font-size="41">${escape(member.number)}</text>
     </svg><strong>${nickname} · ${escape(member.number)}</strong><div>${escape(member.size)} 码 · ${member.quantity} 件 · ${escape(member.confirmation)}</div></article>`
   }).join('')
@@ -64,14 +68,14 @@ header{border-bottom:2px solid #17273b;padding-bottom:12px}h1{margin:.1em 0}h2{m
 section{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}article{text-align:center;border:1px solid #dce2eb;padding:6px}svg{width:100%;display:block;font-family:system-ui,sans-serif;font-weight:700}
 dt{font-weight:700}dd{margin:0 0 .6em}footer{border-top:1px solid #dce2eb;margin-top:24px;padding-top:10px;font-size:12px;color:#47566c}
 @media print{body{margin:0;padding:0;print-color-adjust:exact;-webkit-print-color-adjust:exact}section,dl{break-inside:avoid}}
-</style><main><header><div class="label">虚构订单 · 报价演示</div><h1>${escape(snapshot.team)} · 团服报价样包</h1>
+</style><main><header><div class="label">${snapshot.id==='TP-DEMO-01'?'虚构订单 · 报价演示':'组织试单 · 报价校对'}</div><h1>${escape(snapshot.team)} · 团服报价样包</h1>
 <div>${escape(prefix)} ｜ ${escape(snapshot.garment)} ｜ ${escape(snapshot.color)} ｜ 共 ${snapshot.members.length} 件</div></header>
 <h2>逐件背印预览</h2><section>${shirts}</section>
 <h2>请印制店确认</h2><dl>
 <dt>印区与位置</dt><dd>暂按背部居中、印区 240 × 160 mm 询价。请确认各尺码可用印区及领口到背印的具体距离。</dd>
-<dt>面料与工艺</dt><dd>请建议适合的面料与印制工艺，并给出 3 件的总价、单价、最低起订量与打样费用。</dd>
+<dt>面料与工艺</dt><dd>请建议适合的面料与印制工艺，并给出 ${snapshot.members.length} 件的总价、单价、最低起订量与打样费用。</dd>
 <dt>工期与文件</dt><dd>请提供打样和交付周期，并告知是否还需要矢量原稿、颜色值或字体转曲。</dd></dl>
-<footer>冻结时间（UTC） ${escape(snapshot.frozenAt)}。订单、确认与背印示意均为虚构数据，仅供验样和询价演示。</footer>
+<footer>冻结时间（UTC） ${escape(snapshot.frozenAt)}。${snapshot.id==='TP-DEMO-01'?'订单、确认与背印示意均为虚构数据，仅供验样和询价演示。':'供本项目验样和询价使用。'}</footer>
 </main></html>`
   const documents = {
     'proof.html': { filename: prefix + '-proof.html', type: 'text/html; charset=utf-8', contents: html },

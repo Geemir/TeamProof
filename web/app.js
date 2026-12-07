@@ -1,7 +1,10 @@
+import { badgeLabels, fieldLabels, planChange } from '/src/changes.js'
+import { sizes } from '/src/proof.js'
+import { markArt } from '/studio-render.js'
+
 const app = document.querySelector('#app')
 const notice = document.querySelector('#notice')
 const memberPath = location.pathname.startsWith('/member/') ? '/api' + location.pathname : null
-const sizes = ['XS', 'S', 'M', 'L', 'XL', '2XL']
 
 function element(tag, text, options = {}) {
   const node = document.createElement(tag)
@@ -54,9 +57,36 @@ function link(text, href, external = true) {
   return node
 }
 
-function garment(member, color) {
+const projectPath = (project,path) => '/api/projects/' + encodeURIComponent(project.id) + '/' + path
+
+function formatChanges(changes) {
+  const label = (field,value) => {
+    if (field === 'badge') return badgeLabels[value]
+    if (field === 'color') return value === 'gray' ? '石灰' : '靛蓝'
+    return value || '空'
+  }
+  return changes.map(c => fieldLabels[c.field] + ' ' + label(c.field,c.before) + ' → ' + label(c.field,c.after)).join('，')
+}
+
+function impactText(project,change) {
+  if (!change.changes.length) return ''
+  const confirmed = project.members.filter(m => change.affectedIds.includes(m.id) && m.approval === '已确认').length
+  return formatChanges(change.changes) + '。影响 ' + change.affectedIds.length + '/' + project.members.length +
+    ' 件，其中 ' + confirmed + ' 件已有确认将失效。'
+}
+
+function garment(member, color, badge) {
   const panel = element('div', '', { className: 'garment ' + color })
   const print = element('div', '', { className: 'shirt' })
+  if (badge && badge !== 'none') {
+    const icon = document.createElementNS('http://www.w3.org/2000/svg','svg')
+    icon.setAttribute('viewBox','-55 -55 110 110')
+    icon.setAttribute('width','18')
+    icon.setAttribute('height','18')
+    icon.setAttribute('aria-label',badgeLabels[badge])
+    icon.innerHTML=markArt(badge,'white')
+    print.append(icon)
+  }
   print.append(
     element('span', member.nickname || '—', { className: 'print-name' }),
     element('strong', member.number || '—', { className: 'print-number' })
@@ -97,6 +127,7 @@ function memberCard(project, member, index) {
   info.append(element('h3', '衣件 ' + String(index + 1).padStart(2, '0')),
     element('p', approvalText(member), { className: member.ready ? 'good' : 'muted' }))
   if (member.issues.length) info.append(element('p', member.issues.join(' · '), { className: 'error' }))
+  if (member.differences.length) info.append(element('p','相对上次确认：'+formatChanges(member.differences)))
 
   const form = element('form')
   const nickname = element('input', '', { value: member.nickname, maxLength: 40, autocomplete: 'off' })
@@ -107,13 +138,13 @@ function memberCard(project, member, index) {
   const impact = element('p', '', { className: 'muted' })
   const save = element('button', '保存衣件', { type: 'submit', disabled: true })
   const updateImpact = () => {
-    const dirty = nickname.value.trim() !== member.nickname || number.value.trim() !== member.number || size.value !== member.size
-    impact.textContent = dirty ? (member.approval === '已确认' ? '保存后仅这件衣服需要重新确认' : '此次改动只影响这件衣服') : ''
-    save.disabled = !dirty
+    const change = planChange(project,'member',{id:member.id,nickname:nickname.value,number:number.value,size:size.value})
+    impact.textContent = impactText(project,change)
+    save.disabled = !change.changes.length
   }
   form.addEventListener('input', updateImpact)
   form.addEventListener('submit', event => perform(save, async () => {
-    renderOrganizer(await request('/api/edit', {
+    renderOrganizer(await request(projectPath(project,'edit'), {
       id: member.id, nickname: nickname.value, number: number.value, size: size.value, revision: project.revision
     }))
   }, event))
@@ -128,7 +159,7 @@ function memberCard(project, member, index) {
     }))
     info.append(actions)
   }
-  card.append(garment(member, project.color), info)
+  card.append(garment(member, project.color, project.badge), info)
   return card
 }
 
@@ -137,22 +168,43 @@ function renderOrganizer(project) {
   const team = element('section', '', { className: 'summary' })
   const ready = project.members.filter(member => member.ready).length
   const conflicts = project.members.filter(member => member.issues.length).length
-  team.append(element('h2', project.name), element('p', project.id + ' · ' + project.garment + ' · 虚构演示'),
+  team.append(element('h2', project.name), element('p', project.id + ' · ' + project.garment + (project.id === 'TP-DEMO-01' ? ' · 虚构演示' : '')),
     element('p', '可交付 ' + ready + ' / ' + project.members.length + ' 件' + (conflicts ? ' · ' + conflicts + ' 件名单需修正' : '')))
 
   const design = select([['indigo', '靛蓝'], ['gray', '石灰']], project.color)
-  const applyDesign = button('应用配色', async () => {
-    renderOrganizer(await request('/api/design', { color: design.value, revision: project.revision }))
+  const badge = select(Object.entries(badgeLabels),project.badge)
+  const applyDesign = button('保存公共设计', async () => {
+    renderOrganizer(await request(projectPath(project,'design'), { color: design.value, badge:badge.value, revision: project.revision }))
   })
   applyDesign.disabled = true
   const designImpact = element('span', '', { className: 'muted' })
-  design.addEventListener('change', () => {
-    applyDesign.disabled = design.value === project.color
-    designImpact.textContent = applyDesign.disabled ? '' : '保存后全队 ' + project.members.length + ' 件均需确认新版'
-  })
+  function updateDesignImpact() {
+    const change = planChange(project,'design',{color:design.value,badge:badge.value})
+    applyDesign.disabled = !change.changes.length
+    designImpact.textContent = impactText(project,change)
+  }
+  design.addEventListener('change',updateDesignImpact)
+  badge.addEventListener('change',updateDesignImpact)
   const designBar = element('div', '', { className: 'actions' })
-  designBar.append(caption('公共配色', design), applyDesign, designImpact)
-  team.append(designBar, button('刷新确认进度', async () => renderOrganizer(await request('/api/project'))))
+  designBar.append(caption('公共配色', design),caption('公共图案',badge), applyDesign, designImpact)
+  team.append(designBar, button('刷新确认进度', async () => renderOrganizer(await request(projectPath(project,'project')))))
+  if (project.lastChange) team.append(element('p','修订 R'+project.lastChange.revision+'：'+formatChanges(project.lastChange.changes)))
+  if (project.lastChange) {
+    const log = element('ol')
+    const history = element('details')
+    history.append(element('summary','查看修订记录'), log)
+    history.addEventListener('toggle', async () => {
+      if (!history.open || log.childElementCount) return
+      try {
+        const changes = await request(projectPath(project,'history'))
+        log.replaceChildren(...changes.map(change => element('li',
+          'R'+change.revision+' · '+formatChanges(change.changes)+' · 影响 '+change.affectedIds.length+' 件')))
+      } catch (error) { message(error.message) }
+    })
+    team.append(history)
+  }
+  const pending = project.members.filter(m=>m.approval==='修改后待复核')
+  if (pending.length) team.append(element('p','待重认（'+pending.length+'）：'+pending.map(m=>m.nickname+' #'+m.number).join('、')))
 
   const list = element('section', '', { className: 'roster' })
   list.append(...project.members.map((member, index) => memberCard(project, member, index)))
@@ -163,9 +215,9 @@ function renderOrganizer(project) {
   if (!project.unlocked) {
     const purchase = element('p')
     checkout.append(button(project.mode === 'simulation' ? '模拟付款并解锁本单' : '获取购买入口 / 核查权益', async () => {
-      const result = await request('/api/unlock', {})
+      const result = await request(projectPath(project,'unlock'), {})
       if (result.unlocked) {
-        renderOrganizer(await request('/api/project'))
+        renderOrganizer(await request(projectPath(project,'project')))
         message('本单已解锁，可以发出成员确认链接')
       } else if (result.purchaseUrl) {
         purchase.replaceChildren(link('打开沙箱购买页', result.purchaseUrl))
@@ -178,7 +230,7 @@ function renderOrganizer(project) {
   } else {
     checkout.append(element('p', '本单已解锁'))
     if (project.exportVersion) {
-      const path = '/api/export/' + project.exportVersion + '/'
+      const path = projectPath(project,'export/' + project.exportVersion + '/')
       const exports = element('div', '', { className: 'actions' })
       exports.append(link('查看可打印校对稿', path + 'proof.html'),
         link('下载校对稿 HTML', path + 'proof.html?download=1', false),
@@ -186,8 +238,8 @@ function renderOrganizer(project) {
       checkout.append(element('p', '交付版本 ' + project.exportVersion), exports)
     } else if (ready === project.members.length) {
       checkout.append(button('冻结并生成供应商文件', async () => {
-        await request('/api/freeze', { revision: project.revision })
-        renderOrganizer(await request('/api/project'))
+        await request(projectPath(project,'freeze'), { revision: project.revision })
+        renderOrganizer(await request(projectPath(project,'project')))
       }))
     } else {
       checkout.append(element('p', '名单无错项且所有人确认后，即可冻结并导出同一版本。'))
@@ -206,9 +258,10 @@ function renderMember(result) {
   const { member } = result
   const card = element('section', '', { className: 'member-view' })
   card.append(element('h1', '确认我的团服'), element('p', result.team + ' · ' + result.garment),
-    garment(member, result.color), element('h2', member.nickname + ' · ' + member.number + ' · ' + member.size + ' 码'),
+    garment(member, result.color, result.badge), element('h2', member.nickname + ' · ' + member.number + ' · ' + member.size + ' 码'),
     element('p', approvalText(member), { className: member.ready ? 'good' : 'muted' }))
   if (member.issues.length) card.append(element('p', member.issues.join(' · ') + '，请联系队长修改。', { className: 'error' }))
+  if (member.differences.length) card.append(element('p','相对上次确认：'+formatChanges(member.differences)))
   if (!member.ready && !member.issues.length) {
     card.append(button('确认这一版', async () => {
       renderMember(await request(memberPath, { preview: member.preview }))

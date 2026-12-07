@@ -1,3 +1,5 @@
+export const sizes = ['XS', 'S', 'M', 'L', 'XL', '2XL']
+
 export function sampleProject() {
   return {
     id: 'TP-DEMO-01',
