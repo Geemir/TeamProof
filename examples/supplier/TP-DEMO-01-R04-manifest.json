@@ -1,0 +1,51 @@
+{
+  "id": "TP-DEMO-01",
+  "version": "R04",
+  "team": "潮汐校园飞盘队",
+  "garment": "半拉链训练上衣",
+  "color": "靛蓝",
+  "ink": "#353d73",
+  "frozenAt": "2026-12-06T02:13:00.000Z",
+  "members": [
+    {
+      "id": "lin",
+      "nickname": "LINA",
+      "number": "07",
+      "size": "S",
+      "quantity": 1,
+      "confirmation": "已确认",
+      "confirmedVersion": "lin/1/2",
+      "confirmedAt": "2026-12-06T02:12:00.000Z"
+    },
+    {
+      "id": "kai",
+      "nickname": "KAI",
+      "number": "12",
+      "size": "M",
+      "quantity": 1,
+      "confirmation": "已确认",
+      "confirmedVersion": "kai/1/3",
+      "confirmedAt": "2026-12-06T02:10:00.000Z"
+    },
+    {
+      "id": "mio",
+      "nickname": "MIO",
+      "number": "21",
+      "size": "L",
+      "quantity": 1,
+      "confirmation": "已确认",
+      "confirmedVersion": "mio/1/1",
+      "confirmedAt": "2026-12-06T02:10:00.000Z"
+    }
+  ],
+  "files": [
+    {
+      "filename": "TP-DEMO-01-R04-proof.html",
+      "sha256": "05eea7edf2fffb4cd3211b012f56e17af90db50ec6e21da9db423c4ea833caa6"
+    },
+    {
+      "filename": "TP-DEMO-01-R04-roster.csv",
+      "sha256": "dc39e15f80c24115d59c7dd90281a04622fabea480d6fe52fd955d8374ce7118"
+    }
+  ]
+}

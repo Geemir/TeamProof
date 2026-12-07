@@ -1,0 +1,83 @@
+const watchaBase = 'https://pay.watcha.cn'
+
+export function watchaPurchaseUrl(value) {
+  if (typeof value !== 'string') return null
+  try {
+    const url = new URL(value)
+    const web = url.protocol === 'https:' && !url.username && !url.password &&
+      ['pay.watcha.cn', 'watchapay.com', 'openapi.alipay.com', 'mclient.alipay.com'].includes(url.hostname)
+    const app = url.protocol === 'alipays:' && url.hostname === 'platformapi' && url.pathname === '/startapp'
+    return web || app ? url.href : null
+  } catch {
+    return null
+  }
+}
+
+export function createSandboxPayment({ key, entitlementId, fetcher = fetch }) {
+  async function call(operation, values) {
+    let response
+    try {
+      response = await fetcher(watchaBase + '/v1/entitlements/' + operation, {
+        method: 'POST',
+        redirect: 'error',
+        headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ entitlement_id: entitlementId, ...values }),
+        signal: AbortSignal.timeout(8000)
+      })
+      const payload = await response.json()
+      if (response.ok) return payload
+      if (response.status === 409 && payload?.error?.code === 'insufficient_quota') return null
+    } catch {
+      throw new Error('爱猹收请求暂时无法确认，请稍后重试')
+    }
+    throw new Error('爱猹收未返回有效结果，请检查沙箱配置')
+  }
+
+  return {
+    async access(userId) {
+      const result = await call('access', { user_id: userId })
+      if (!result || result.entitlement?.type !== 'quota' ||
+        !['granted', 'purchase_required', 'unavailable'].includes(result.access) ||
+        !Number.isInteger(result.entitlement.remaining) || result.entitlement.remaining < 0 ||
+        (result.access === 'unavailable' && result.reason?.code !== 'purchasing_suspended')) {
+        throw new Error('沙箱未返回可核验的额度，请检查商品类型')
+      }
+      return { remaining: result.entitlement.remaining, purchaseUrl: watchaPurchaseUrl(result.purchase?.url) }
+    },
+    async consume(userId, projectId) {
+      const result = await call('consume', {
+        user_id: userId,
+        amount: 1,
+        idempotency_key: 'teamproof:' + userId + ':' + projectId
+      })
+      if (result === null) return false
+      if (result.consumed !== 1) throw new Error('暂时无法确认核销结果，请用原订单重试')
+      return true
+    }
+  }
+}
+
+export function sandboxUnlock(store, payment) {
+  let inFlight
+
+  async function resolve() {
+    const state = store.read()
+    if (state.payment.unlocked) return { unlocked: true }
+    if (!state.payment.pending) {
+      const access = await payment.access(state.ownerId)
+      if (access.remaining < 1) return { unlocked: false, purchaseUrl: access.purchaseUrl }
+      store.update(draft => { draft.payment.pending = true })
+    }
+    const consumed = await payment.consume(state.ownerId, state.project.id)
+    store.update(draft => {
+      draft.payment.pending = false
+      draft.payment.unlocked = consumed
+    })
+    return { unlocked: consumed }
+  }
+
+  return () => {
+    inFlight ??= resolve().finally(() => { inFlight = undefined })
+    return inFlight
+  }
+}

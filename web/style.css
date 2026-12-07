@@ -1,25 +1,20 @@
-* { box-sizing: border-box }
-body { margin: 0; background: #f3f3ed; color: #202e33; font-family: "Inter", "Microsoft YaHei", sans-serif }
-main { max-width: 1050px; margin: auto; padding: clamp(20px, 5vw, 64px) }
-header span, .print small { font-weight: 700; letter-spacing: .08em }
-h1 { font-size: clamp(30px, 5vw, 56px); line-height: 1.12; margin: 20px 0 }
-header p { max-width: 48em; line-height: 1.7 }
-.controls { border-block: 1px solid #aab4ae; margin: 30px 0 20px; padding: 16px 0; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap }
-#roster { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,235px),1fr)); gap: 16px }
-article { background: #fff; border: 1px solid #c6cdc7 }
-.print { background: #273855; color: #fff; display: grid; text-align: center; padding: 24px 10px; min-height: 175px; align-content: center; overflow-wrap: anywhere }
-.print[data-color="gray"] { background: #cbd0c9; color: #243232 }
-.print small { font-size: 11px; opacity: .8 }
-.print b { font: 700 20px/1.4 "Arial",sans-serif; margin: 10px 0 3px }
-.print strong { font: 700 54px/1 "Arial",sans-serif }
-.details { padding: 18px }
-h2 { display: inline; font-size: 18px }
-.state { float: right; font-size: 14px; color: #405e52 }
-form { display: grid; gap: 10px; margin: 18px 0 0 }
-form label { display: grid; grid-template-columns: 3em 1fr; align-items: center }
-input, select, button { font: inherit; border: 1px solid #98a79d; padding: 7px 9px; border-radius: 3px }
-input { min-width: 0; width: 100% }
-button { cursor: pointer; background: #fff; color: #26382f }
-.approve { width: 100%; background: #244938; color: #fff }
-button:disabled { opacity: .5; cursor: default }
-.errors { color: #9e3c20; font-size: 14px }
+:root{color-scheme:light;font-family:Inter,"PingFang SC",system-ui,sans-serif;color:#202922;background:#f8f8f2;line-height:1.55;font-size:16px}
+*{box-sizing:border-box}body{margin:0}main{max-width:1120px;margin:0 auto;padding:22px 24px 56px}
+.brand{display:flex;align-items:center;gap:9px;font-size:1rem;font-weight:760;margin-bottom:18px}.english,.muted{color:#546359}.mark{background:#274d3d;color:#fff;border-radius:8px;padding:1px 8px}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(2rem,5vw,3.55rem);line-height:1.18;letter-spacing:-.045em;max-width:17em}h2{font-size:1.4rem}h3{font-size:1.06rem}
+.hero{background:#e7eddf;padding:clamp(24px,5vw,60px);border-radius:20px}.hero p{font-size:1.1rem;margin-top:14px;color:#3d5143}.hero .jump{display:inline-block;margin-top:18px}
+.summary,.checkout,.member-view{margin-top:24px;padding:22px;border:1px solid #d9e1d7;background:#fff;border-radius:15px}.summary p,.checkout p,.member-view p{margin:7px 0}.summary .actions{margin-top:12px}
+.roster{margin-top:16px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:15px}
+.card{background:#fff;border:1px solid #d9e1d7;border-radius:15px;overflow:hidden;min-width:0}.card-info{padding:16px}.card-info>p{margin:4px 0 10px}
+.garment{height:176px;display:grid;place-items:center;background:#eef0f7}.garment.gray{background:#edf0f2}
+.shirt{background:#353d73;color:white;clip-path:polygon(36% 5%,64% 5%,79% 15%,98% 39%,85% 57%,74% 45%,74% 94%,26% 94%,26% 45%,15% 57%,2% 39%,21% 15%);display:flex;flex-direction:column;align-items:center;justify-content:center;width:216px;max-width:100%;height:151px;filter:drop-shadow(0 2px 4px #444)}
+.gray .shirt{background:#576573}.print-name{max-width:46%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.86rem;font-weight:760}.print-number{font-size:2.1rem;line-height:1.08}
+.fields{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,.7fr) minmax(0,.9fr);gap:7px;margin-top:9px}
+label{display:grid;gap:3px;font-size:.82rem;color:#536358}input,select{font:inherit;width:100%;min-width:0;padding:7px 5px;border:1px solid #9eaca0;border-radius:7px;background:white;color:#202922}
+button,.jump{border-radius:8px;border:1px solid #2a5541;background:#2a5541;color:white;padding:8px 12px;cursor:pointer;font:inherit;text-decoration:none;font-size:.9rem;font-weight:650}
+button:disabled{background:#edf0eb;border-color:#d2dcd4;color:#647269;cursor:default}button:not(:disabled):hover,.jump:hover{background:#1c4735}
+a{color:#24553c;text-underline-offset:3px}.actions{display:flex;align-items:end;gap:10px;flex-wrap:wrap}.small{margin-top:14px;font-size:.85rem}.small button,.summary>button,.member-view button:last-child{background:white;color:#24553c;margin-top:8px}.member-view button{margin-right:8px}
+form p:not(:empty){margin:7px 0;font-size:.83rem}form button{margin-top:8px}.error{color:#9a341d}.good{color:#226443;font-weight:680}
+#notice:not([hidden]){position:sticky;bottom:8px;background:#f3ebd7;border:1px solid #d6c3a1;border-radius:10px;padding:12px 16px;margin-top:12px;box-shadow:0 2px 8px #17273b15}
+.member-view{max-width:620px}.member-view h1{font-size:2rem}.member-view .garment{border-radius:10px;margin:14px 0}
+@media(max-width:860px){.roster{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:600px){.roster{grid-template-columns:1fr}main{padding:15px 14px 36px}}

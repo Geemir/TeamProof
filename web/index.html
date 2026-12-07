@@ -1,21 +1,16 @@
 <!doctype html>
 <html lang="zh-CN">
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>队样 TeamProof · 团服校对</title>
 <link rel="stylesheet" href="/style.css">
+</head>
+<body>
 <main>
-<header><span>TeamProof / 队样</span><h1>潮汐队 · 团服校对</h1>
-<p>三人本地样例。逐件核对背印，修改昵称或全队配色后查看谁需要重新确认。刷新会重置样例。</p></header>
-<p><a href="/studio">打开四视图编辑器，导入项目并比较排版候选</a></p>
-<section class="controls"><label>全队配色 <select id="color"><option value="indigo">靛蓝</option><option value="gray">石灰</option></select></label><strong id="summary" role="status"></strong></section>
-<div id="roster"></div>
-<template id="card">
-<article><div class="print"><small>背部印字</small><b class="printed-name"></b><strong class="printed-number"></strong></div>
-<div class="details"><h2></h2><span class="state"></span>
-<form><label>昵称<input name="nickname" maxlength="40" autocomplete="off"></label>
-<label>号码<input name="number" maxlength="2" inputmode="numeric" autocomplete="off"></label>
-<button type="submit">保存修改</button></form>
-<p class="errors"></p><button type="button" class="approve">模拟成员确认</button></div></article>
-</template>
-</main><script type="module" src="/app.js"></script>
+  <header class="brand"><span class="mark" aria-hidden="true">✓</span> 队样 <span class="english">TeamProof</span></header>
+  <div id="app"></div>
+  <p id="notice" role="status" aria-live="polite" hidden></p>
+</main>
+<script type="module" src="/app.js"></script>
+</body>
 </html>

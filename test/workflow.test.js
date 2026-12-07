@@ -1,0 +1,159 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Readable } from 'node:stream'
+import { createTeamProofServer } from '../server.js'
+import { openProjectStore } from '../src/store.js'
+import { createSandboxPayment, sandboxUnlock } from '../src/payment.js'
+
+async function start(dataFile) {
+  const { handleRequest, organizerPath } = createTeamProofServer({ dataFile })
+  const origin = 'http://127.0.0.1:3000'
+  async function send(path, { method, headers, body }) {
+    const request = Readable.from(body ? [Buffer.from(body)] : [])
+    Object.assign(request, { url: path, method, headers: { host: '127.0.0.1:3000', ...headers } })
+    const responseHeaders = new Headers()
+    let code = 200
+    let output
+    const response = {
+      headersSent: false,
+      setHeader(name, value) { responseHeaders.set(name, value) },
+      writeHead(statusCode, values = {}) {
+        code = statusCode
+        for (const [name, value] of Object.entries(values)) responseHeaders.set(name, value)
+        this.headersSent = true
+        return this
+      },
+      end(contents) { output = contents }
+    }
+    await handleRequest(request, response, origin)
+    return new Response(output, { status: code, headers: responseHeaders })
+  }
+  const signedIn = await send(organizerPath, { method: 'GET' })
+  const cookie = signedIn.headers.get('set-cookie').split(';')[0]
+  const request = (path, body, owner = true) => send(path, {
+    method: body ? 'POST' : 'GET',
+    headers: {
+      ...(owner ? { cookie } : {}),
+      ...(body ? { 'content-type': 'application/json', origin } : {})
+    },
+    body: body ? JSON.stringify(body) : undefined
+  })
+  return { request }
+}
+
+test('本地订单在重启后恢复，成员隔离，旧版拒绝，导出保持冻结版本', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'teamproof-test-'))
+  const dataFile = join(directory, 'project.json')
+  let app = await start(dataFile)
+  const getProject = async () => (await app.request('/api/project')).json()
+  const getMember = async link => (await app.request('/api' + link, undefined, false)).json()
+  const confirm = (link, preview) => app.request('/api' + link, { preview }, false)
+
+  try {
+    const initial = await getProject()
+    assert.equal(initial.mode, 'simulation')
+    assert.equal(initial.unlocked, false)
+    assert.equal(initial.members[0].link, null)
+    assert.equal((await app.request('/api/project', undefined, false)).status, 401)
+    assert.equal((await app.request('/api/freeze', { revision: 1 })).status, 409)
+    assert.equal((await app.request('/api/unlock', {}, false)).status, 401)
+
+    const unlock = await Promise.all([app.request('/api/unlock', {}), app.request('/api/unlock', {})])
+    for (const response of unlock) assert.deepEqual(await response.json(), { unlocked: true })
+    const { members } = await getProject()
+    app = await start(dataFile)
+    assert.equal((await getProject()).unlocked, true)
+    assert.deepEqual((await getProject()).members.map(member => member.link), members.map(member => member.link))
+
+    const lin = await getMember(members[0].link)
+    assert.equal(lin.member.nickname, 'LIN')
+    assert.equal(lin.members, undefined)
+    assert.equal(JSON.stringify(lin).includes('KAI'), false)
+    assert.equal((await confirm(members[0].link, members[1].preview)).status, 409)
+
+    for (const member of members) assert.equal((await confirm(member.link, member.preview)).status, 200)
+    const initialFreeze = await app.request('/api/freeze', { revision: 1 })
+    assert.deepEqual(await initialFreeze.json(), { version: 'R01' })
+    const old = await (await app.request('/api/export/R01/roster.csv')).text()
+    assert.match(old, /"LIN","07","S"/)
+    assert.equal((await app.request('/api/export/R01/roster.csv', undefined, false)).status, 401)
+
+    const conflict = await app.request('/api/edit', { revision: 1, id: 'kai', nickname: 'KAI', number: '7', size: 'M' })
+    const conflicted = await conflict.json()
+    assert.deepEqual(conflicted.members.map(member => member.ready), [false, false, true])
+    assert.equal(conflicted.members[0].approval, '已确认')
+    assert.equal((await app.request('/api/freeze', { revision: 2 })).status, 409)
+    assert.equal((await app.request('/api/edit', { revision: 1, id: 'lin', nickname: 'LINA', number: '07', size: 'S' })).status, 409)
+
+    const repaired = await app.request('/api/edit', { revision: 2, id: 'kai', nickname: 'KAI', number: '12', size: 'M' })
+    const current = await repaired.json()
+    assert.deepEqual(current.members.map(member => member.ready), [true, false, true])
+    assert.equal((await confirm(members[1].link, members[1].preview)).status, 409)
+    assert.equal((await confirm(members[1].link, current.members[1].preview)).status, 200)
+    assert.deepEqual(await (await app.request('/api/freeze', { revision: 3 })).json(), { version: 'R03' })
+    const manifest = await (await app.request('/api/export/R03/manifest.json')).json()
+    const proof = Buffer.from(await (await app.request('/api/export/R03/proof.html')).arrayBuffer())
+    assert.equal(manifest.version, 'R03')
+    assert.equal(manifest.files[0].sha256, createHash('sha256').update(proof).digest('hex'))
+    assert.equal(await (await app.request('/api/export/R01/roster.csv')).text(), old)
+
+    const redesign = await (await app.request('/api/design', { revision: 3, color: 'gray' })).json()
+    assert.deepEqual(redesign.members.map(member => member.ready), [false, false, false])
+    assert.equal(redesign.exportVersion, null)
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test('沙箱请求使用服务端同一身份和核销键，断线后并发重试只完成一次', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'teamproof-payment-'))
+  const dataFile = join(directory, 'sandbox.json')
+  let purchased = false
+  let calls = 0
+  const requests = []
+  const payment = createSandboxPayment({
+    key: 'mock-key',
+    entitlementId: 'ent_mock',
+    fetcher: async (url, options) => {
+      const body = JSON.parse(options.body)
+      requests.push([url, body])
+      assert.equal(options.headers.Authorization, 'Bearer mock-key')
+      if (url.endsWith('/access')) {
+        return Response.json({
+          access: purchased ? 'granted' : 'purchase_required',
+          entitlement: { type: 'quota', remaining: purchased ? 1 : 0 },
+          purchase: { url: 'https://pay.watcha.cn/checkout/demo' }
+        })
+      }
+      calls++
+      if (calls === 1) throw new Error('connection lost')
+      return Response.json({ consumed: 1, entitlement: { type: 'quota', remaining: 0 } })
+    }
+  })
+  try {
+    let store = openProjectStore(dataFile)
+    let unlock = sandboxUnlock(store, payment)
+    assert.deepEqual(await unlock(), { unlocked: false, purchaseUrl: 'https://pay.watcha.cn/checkout/demo' })
+    purchased = true
+    await assert.rejects(unlock(), /重试/)
+    assert.equal(store.read().payment.pending, true)
+    assert.equal(store.read().payment.unlocked, false)
+    assert.equal(calls, 1)
+
+    store = openProjectStore(dataFile)
+    unlock = sandboxUnlock(store, payment)
+    assert.deepEqual(await Promise.all([unlock(), unlock()]), [{ unlocked: true }, { unlocked: true }])
+    assert.equal(calls, 2)
+    assert.deepEqual(requests[2], requests[3])
+    assert.equal(requests[0][1].user_id, requests[3][1].user_id)
+    assert.deepEqual(store.read().payment, { pending: false, unlocked: true })
+    assert.deepEqual(await unlock(), { unlocked: true })
+    assert.equal(calls, 2)
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+})

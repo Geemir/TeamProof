@@ -1,10 +1,13 @@
-// 演示状态只保存在当前页面。上线后由服务端事务校验同一版本。
 export function sampleProject() {
   return {
+    id: 'TP-DEMO-01',
+    name: '潮汐校园飞盘队',
+    garment: '半拉链训练上衣',
+    revision: 1,
     designVersion: 1,
     color: 'indigo',
-    members: [['lin', 'LIN', '07'], ['kai', 'KAI', '12'], ['mio', 'MIO', '21']].map(
-      ([id, nickname, number]) => ({ id, nickname, number, version: 1, approval: null })
+    members: [['lin', 'LIN', '07', 'S'], ['kai', 'KAI', '12', 'M'], ['mio', 'MIO', '21', 'L']].map(
+      ([id, nickname, number, size]) => ({ id, nickname, number, size, version: 1, approval: null })
     )
   }
 }
@@ -33,11 +36,11 @@ export function rosterErrors(members) {
   return errors
 }
 
-export function reviseMember(member, nickname, number) {
+export function reviseMember(member, nickname, number, size = member.size) {
   nickname = nickname.trim()
   number = number.trim()
-  if (nickname === member.nickname && number === member.number) return
-  Object.assign(member, { nickname, number, version: member.version + 1 })
+  if (nickname === member.nickname && number === member.number && size === member.size) return
+  Object.assign(member, { nickname, number, size, version: member.version + 1 })
 }
 
 export function changeColor(project, color) {
