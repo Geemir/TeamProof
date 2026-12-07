@@ -184,6 +184,7 @@ export function readRoster(text) {
     seen.add(id)
     return {
       id,
+      ...(header.includes('size') ? { size: cell('size') } : {}),
       nickname: cell('nickname'),
       number: cell('number'),
       printedNickname: header.includes('printedNickname') ? cell('printedNickname') : cell('nickname'),

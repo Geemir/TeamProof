@@ -10,7 +10,8 @@ import { picture } from '/studio-render.js'
 import { mountPreflight } from '/preflight-panel.js'
 
 const $ = (id) => document.getElementById(id)
-const storageKey = 'teamproof.studio.v1'
+const {namespace} = await fetch('/api/studio/context').then(response=>response.json())
+const storageKey = namespace + 'teamproof.studio.v1'
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 let project = template()
 let orderId = crypto.randomUUID()
@@ -30,7 +31,7 @@ try {
   info('未能读取本机草稿，已打开三人试单模板')
 }
 
-const preflight = mountPreflight(() => ({ project, orderId }), () =>
+const preflight = mountPreflight(() => ({ project, orderId, namespace }), () =>
   localStorage.setItem(storageKey, JSON.stringify({ orderId, project })))
 
 function keep(message) {

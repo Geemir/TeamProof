@@ -35,7 +35,7 @@ const varsity = {
   S: 'M-30 -24L-17 -36H18L30 -24V-13H12V-18L7 -22H-8L-13 -17V-10L-7 -6H14L30 7V23L17 36H-18L-31 23V12H-13V18L-8 22H8L13 17V11L7 7H-15L-30 -5Z',
   H: 'M-35 -36H-6V-25H-12V-8H12V-25H6V-36H35V-25H29V25H35V36H6V25H12V8H-12V25H-6V36H-35V25H-29V-25H-35Z',
 }
-function markArt(k, col) {
+export function markArt(k, col) {
   const s = 'stroke="' + col + '" stroke-linejoin="round" stroke-linecap="round"'
   switch (k) {
     case 'doors':

@@ -64,8 +64,8 @@ export function mountPreflight(getStudio, saveStudio) {
     say('当前数据待预检')
   }
   function load() {
-    const { orderId, project } = getStudio()
-    const next = 'teamproof.preflight.v1.' + orderId
+    const { orderId, project, namespace } = getStudio()
+    const next = namespace + 'teamproof.preflight.v1.' + orderId
     if (next === key) return
     key = next
     let saved

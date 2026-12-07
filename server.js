@@ -1,11 +1,11 @@
 import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import { studioCandidates } from './src/studio-api.js'
-import { timingSafeEqual } from 'node:crypto'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { approve, changeColor, previewKey, reviseMember, rosterErrors, status } from './src/proof.js'
-import { openProjectStore } from './src/store.js'
+import { approve, previewKey, reviseMember, rosterErrors, sizes, status } from './src/proof.js'
+import { organizationStores } from './src/organizations.js'
+import { badgeLabels, differences, planChange, printValues } from './src/changes.js'
 import { createSandboxPayment, sandboxUnlock } from './src/payment.js'
 import { deliveryFiles, freezeSnapshot } from './src/delivery.js'
 
@@ -20,17 +20,11 @@ const assets = new Map([
   ['/src/preflight.js', ['src/preflight.js', 'text/javascript']],
   ['/examples/preflight.csv', ['examples/preflight.csv', 'text/csv']],
   ['/src/studio.js', ['src/studio.js', 'text/javascript']],
+  ['/src/changes.js', ['src/changes.js', 'text/javascript']],
+  ['/src/proof.js', ['src/proof.js', 'text/javascript']],
   ['/app.js', ['web/app.js', 'text/javascript']],
   ['/style.css', ['web/style.css', 'text/css']]
 ])
-const sizes = ['XS', 'S', 'M', 'L', 'XL', '2XL']
-
-function sameToken(candidate, secret) {
-  if (typeof candidate !== 'string') return false
-  const actual = Buffer.from(candidate)
-  const expected = Buffer.from(secret)
-  return actual.length === expected.length && timingSafeEqual(actual, expected)
-}
 
 function error(statusCode, message) {
   return Object.assign(new Error(message), { statusCode })
@@ -71,6 +65,7 @@ function memberView(project, member, issues) {
     size: member.size,
     preview: previewKey(project, member),
     approval,
+    differences: member.confirmedValues ? differences(member.confirmedValues, printValues(project, member)) : [],
     issues,
     ready: approval === '已确认' && issues.length === 0
   }
@@ -86,6 +81,7 @@ function projectView(state) {
   const version = 'R' + String(project.revision).padStart(2, '0')
   return {
     id: project.id, name: project.name, garment: project.garment,
+    organization: state.organization, badge: project.badge ?? 'none', lastChange: state.history?.at(-1) ?? null,
     revision: project.revision, designVersion: project.designVersion, color: project.color,
     unlocked: state.payment.unlocked,
     exportVersion: state.snapshots[version] ? version : null,
@@ -94,31 +90,38 @@ function projectView(state) {
 }
 
 export function createTeamProofServer({ dataFile, payment = null }) {
-  const store = openProjectStore(dataFile)
-  const unlock = payment ? sandboxUnlock(store, payment) : null
+  const registry = organizationStores(dataFile)
+  const unlockers = new WeakMap()
   const mode = payment ? 'sandbox' : 'simulation'
 
   async function handleRequest(request, response, origin) {
     try {
       if (request.headers.host !== new URL(origin).host) throw error(403, '请使用启动时显示的本机地址')
-      const { pathname, searchParams } = new URL(request.url, origin)
+      const url = new URL(request.url, origin)
+      let pathname = url.pathname
+      const searchParams = url.searchParams
       const method = request.method
       response.setHeader('Cache-Control', 'no-store')
       response.setHeader('Referrer-Policy', 'no-referrer')
       response.setHeader('X-Content-Type-Options', 'nosniff')
-      response.setHeader('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
-      const state = store.read()
+      response.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+      const cookie = request.headers.cookie?.match(/(?:^|;\s*)teamproof-owner=([\w-]+)/)?.[1]
+      const ownerStore = registry.owner(cookie)
 
       const entry = pathname.match(/^\/organizer\/([\w-]+)$/)
-      if (method === 'GET' && entry && sameToken(entry[1], state.ownerToken)) {
+      if (method === 'GET' && entry && registry.owner(entry[1])) {
         response.writeHead(303, {
           Location: '/',
-          'Set-Cookie': 'teamproof-owner=' + state.ownerToken + '; Path=/; HttpOnly; SameSite=Strict'
+          'Set-Cookie': 'teamproof-owner=' + entry[1] + '; Path=/; HttpOnly; SameSite=Strict'
         }).end()
         return
       }
 
       if (pathname === '/api/studio/candidates') return await studioCandidates(request, response)
+      if (pathname === '/api/studio/context' && method === 'GET') {
+        const namespace = ownerStore === registry.primary ? '' : (ownerStore?.read().organization.id ?? 'guest') + '.'
+        return json(response, { namespace })
+      }
 
       const memberPage = /^\/member\/[\w-]+$/.test(pathname)
       const asset = assets.get(memberPage ? '/' : pathname)
@@ -130,8 +133,9 @@ export function createTeamProofServer({ dataFile, payment = null }) {
 
       const memberRoute = pathname.match(/^\/api\/member\/([\w-]+)$/)
       if (memberRoute) {
-        const memberId = Object.keys(state.memberTokens).find(id => sameToken(memberRoute[1], state.memberTokens[id]))
-        if (!state.payment.unlocked || !memberId) throw error(404, '成员链接无效')
+        const target = registry.member(memberRoute[1])
+        if (!target || !target.store.read().payment.unlocked) throw error(404, '成员链接无效')
+        const { store, id: memberId } = target
         if (method === 'POST') {
           const body = await jsonBody(request, origin)
           store.update(draft => {
@@ -143,6 +147,7 @@ export function createTeamProofServer({ dataFile, payment = null }) {
               throw error(409, cause.message)
             }
             if (previousApproval !== member.approval) member.confirmedAt = new Date().toISOString()
+            member.confirmedValues = printValues(draft.project, member)
           })
         } else if (method !== 'GET') {
           throw error(405, '请求方式无效')
@@ -150,17 +155,28 @@ export function createTeamProofServer({ dataFile, payment = null }) {
         const { project } = store.read()
         const member = project.members.find(person => person.id === memberId)
         return json(response, {
-          team: project.name, garment: project.garment, color: project.color,
+          team: project.name, garment: project.garment, color: project.color, badge: project.badge ?? 'none',
           member: memberView(project, member, rosterErrors(project.members).get(member.id))
         })
       }
 
       if (!pathname.startsWith('/api/')) throw error(404, '找不到页面')
-      const cookie = request.headers.cookie?.match(/(?:^|;\s*)teamproof-owner=([\w-]+)/)?.[1]
-      if (!sameToken(cookie, state.ownerToken)) throw error(401, '请用终端显示的组织者链接打开项目')
+      const store = ownerStore
+      if (!store) throw error(401, '请用终端显示的组织者链接打开项目')
+      const state = store.read()
+      const scoped = pathname.match(/^\/api\/projects\/([\w-]+)(\/.*)$/)
+      if (scoped) {
+        if (scoped[1] !== state.project.id) throw error(403, '组织者会话与当前项目不符，请重新打开自己的项目入口')
+        pathname = '/api' + scoped[2]
+      } else if (store !== registry.primary && !(method === 'GET' && pathname === '/api/project')) {
+        throw error(403, '请使用组织者页面中属于本项目的入口')
+      }
 
       if (method === 'GET' && pathname === '/api/project') {
         return json(response, { ...projectView(state), mode })
+      }
+      if (method === 'GET' && pathname === '/api/history') {
+        return json(response, state.history ?? [])
       }
 
       const exportRoute = pathname.match(/^\/api\/export\/(R\d+)\/(proof\.html|roster\.csv|manifest\.json)$/)
@@ -178,9 +194,10 @@ export function createTeamProofServer({ dataFile, payment = null }) {
       if (method !== 'POST') throw error(404, '找不到接口')
       const body = await jsonBody(request, origin)
       if (pathname === '/api/unlock') {
-        if (unlock) {
+        if (payment) {
           try {
-            return json(response, await unlock())
+            if (!unlockers.has(store)) unlockers.set(store, sandboxUnlock(store, payment))
+            return json(response, await unlockers.get(store)())
           } catch (cause) {
             throw error(502, cause.message)
           }
@@ -204,24 +221,34 @@ export function createTeamProofServer({ dataFile, payment = null }) {
           draft.snapshots[snapshot.version] ??= snapshot
           return { version: snapshot.version }
         }
-        if (pathname === '/api/design') {
-          if (!['indigo', 'gray'].includes(body.color)) throw error(400, '未知配色')
-          const before = project.designVersion
-          changeColor(project, body.color)
-          if (before !== project.designVersion) project.revision++
+        const design = pathname === '/api/design'
+        const member = design ? null : project.members.find(person => person.id === body.id)
+        if (design) {
+          if (!['indigo','gray'].includes(body.color) || (body.badge !== undefined &&
+              (typeof body.badge !== 'string' || !Object.hasOwn(badgeLabels,body.badge)))) throw error(400,'未知公共设计')
         } else {
-          const member = project.members.find(person => person.id === body.id)
           if (!member || typeof body.nickname !== 'string' || body.nickname.length > 40 ||
             /[\r\n\t]/.test(body.nickname) || typeof body.number !== 'string' ||
             body.number.length > 2 || !sizes.includes(body.size)) {
             throw error(400, '请检查昵称、号码或尺码')
           }
-          const before = member.version
-          reviseMember(member, body.nickname, body.number, body.size)
-          if (before !== member.version) {
-            project.revision++
+        }
+        const change = planChange(project, design ? 'design' : 'member', body)
+        if (change.changes.length) {
+          for (const m of project.members) {
+            if (!m.confirmedValues && status(project, m) === '已确认') m.confirmedValues = printValues(project, m)
+          }
+          if (design) {
+            project.color = body.color
+            project.badge = body.badge ?? project.badge ?? 'none'
+            project.designVersion++
+          } else {
+            reviseMember(member, body.nickname, body.number, body.size)
             delete member.confirmedAt
           }
+          project.revision++
+          draft.history ??= []
+          draft.history.push({ revision: project.revision, at: new Date().toISOString(), ...change })
         }
         return projectView(draft)
       })
@@ -235,7 +262,7 @@ export function createTeamProofServer({ dataFile, payment = null }) {
     return handleRequest(request, response, 'http://127.0.0.1:' + server.address().port)
   })
 
-  return { server, handleRequest, organizerPath: '/organizer/' + store.read().ownerToken }
+  return { server, handleRequest, organizerPath: '/organizer/' + registry.primary.read().ownerToken }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
