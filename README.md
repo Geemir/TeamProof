@@ -53,7 +53,7 @@ npm run create-org -- "海风社" examples/confirmation-12.csv
 - `TEAMPROOF_WATCHA_SANDBOX_KEY`
 - `TEAMPROOF_WATCHA_SANDBOX_ENTITLEMENT_ID`
 
-带这两项启动后，组织者可点击「获取购买入口 / 核查权益」。在爱猹收沙箱购买页完成模拟购买，再返回同一浏览器核查。服务端按稳定用户身份查询额度，成功核销后解锁本单。断线后的重试复用同一核销键。API Key 只保留在服务端环境，演示实例只监听本机。接入参考 [爱猹收沙箱指引](https://pay.watcha.cn/agent.md)。
+带这两项启动后，组织者可点击「查看购买入口或核查权益」。在爱猹收沙箱购买页完成模拟购买，再返回原组织者页面点击「重新核查权益」。服务端按稳定用户身份查询额度，成功核销后解锁本单。断线后的重试复用同一核销键。API Key 只保留在服务端环境，演示实例只监听本机。接入参考 [爱猹收沙箱指引](https://pay.watcha.cn/agent.md)。
 
 ### 正式收款配置
 

@@ -260,6 +260,34 @@ test('沙箱核销余额不足时保留草稿并重查购买入口，未知核�
   assert.equal(new Set(keys).size, 1)
 })
 
+test('组织者刷新后可看到待核销状态，项目仍锁定直到核销恢复', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'teamproof-pending-view-'))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  let attempts = 0
+  const payment = {
+    async access() { return { remaining: 1 } },
+    async consume() {
+      if (attempts++ === 0) throw Error('核销结果未知')
+      return true
+    }
+  }
+  const file = join(directory, 'sandbox.json')
+  let app = await start(file, payment)
+  assert.equal((await app.request('/api/unlock', {})).status, 502)
+  app = await start(file, payment)
+
+  const pending = await (await app.request('/api/project')).json()
+  assert.equal(pending.paymentPending, true)
+  assert.equal(pending.unlocked, false)
+  assert.equal(pending.members[0].link, null)
+  assert.equal((await app.request('/api/unlock', {})).status, 200)
+
+  const recovered = await (await app.request('/api/project')).json()
+  assert.equal(recovered.paymentPending, false)
+  assert.equal(recovered.unlocked, true)
+  assert.ok(recovered.members[0].link)
+})
+
 test('沙箱组织入口隔离购买和成员解锁，重启后未解锁的组织仍可继续购买', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'teamproof-payment-orgs-'))
   t.after(() => rmSync(directory, { recursive: true, force: true }))

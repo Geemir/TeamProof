@@ -92,6 +92,7 @@ function projectView(state) {
     organization: state.organization, badge: project.badge ?? 'none', lastChange: state.history?.at(-1) ?? null,
     revision: project.revision, designVersion: project.designVersion, color: project.color,
     unlocked: state.payment.unlocked,
+    paymentPending: !state.payment.unlocked && Boolean(state.payment.pending),
     hasPublishedProof: !!project.publishedProof,
     exportVersion: snapshot && !snapshot.kind ? version : null,
     ...(project.publishedProof && {
