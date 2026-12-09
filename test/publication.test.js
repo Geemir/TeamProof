@@ -8,11 +8,12 @@ import { createTeamProofServer } from '../server.js'
 import { provisionOrganization } from '../src/organizations.js'
 import { sampleProject } from '../src/proof.js'
 import { openStudioDraft, template } from '../src/studio.js'
-import { inspectInEdge, withEdgePage } from '../src/edge-preflight.js'
+import { inspectInEdge, installedEdge, withEdgePage } from '../src/edge-preflight.js'
 import { renderSupplierArt, supplierTypes } from '../src/supplier-package.js'
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 
+const canRunEdge = process.platform === 'win32' || (process.platform === 'darwin' && Boolean(installedEdge()))
 async function fixture(t, legacy = false, inspect, renderSupplier) {
   const dir = await mkdtemp(join(tmpdir(), 'teamproof-publication-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
@@ -235,11 +236,11 @@ test('冻结门槛一次列全、拒绝客户端报告、晚到的预检不可�
 })
 
 test('执行器缺失和超时均显示预检未完成，不能冻结', async t => {
-  const errors = ['找不到 Windows 桌面版 Edge', 'Edge 检查超时']
+  const errors = ['找不到桌面版 Edge', 'Edge 检查超时']
   let index = 0
   const app = await fixture(t, false, async (project, origin) => {
     if (index++ === 0) return inspectInEdge(project, origin, { executable: join(tmpdir(), 'teamproof-missing-edge.exe') })
-    if (process.platform === 'win32') return inspectInEdge(project, origin, { timeout: 5 })
+    if (canRunEdge) return inspectInEdge(project, origin, { timeout: 5 })
     throw Error(errors[1])
   })
   await app.publish(1, template(), bindings)
@@ -251,7 +252,7 @@ test('执行器缺失和超时均显示预检未完成，不能冻结', async t 
   }
 })
 
-test('Windows Edge 固定印区：右袖墨迹、逐人背印、叠印和解码失败', { skip: process.platform !== 'win32' }, async t => {
+test('Edge 固定印区：右袖墨迹、逐人背印、叠印和解码失败', { skip: !canRunEdge }, async t => {
   const app = await fixture(t)
   const design = template()
   design.views.right = [{ ...design.views.left[0], id: 'right-disc', mark: 'disc', x: 355, size: 40 }]
@@ -276,7 +277,7 @@ test('Windows Edge 固定印区：右袖墨迹、逐人背印、叠印和解码�
   assert.deepEqual((await app.disk()).snapshots, {})
 })
 
-test('Windows Edge 通过后原子冻结；改稿、重启保留快照和历史三件，不改变模拟权益', { skip: process.platform !== 'win32' }, async t => {
+test('Edge 通过后原子冻结；改稿、重启保留快照和历史三件，不改变模拟权益', { skip: !canRunEdge }, async t => {
   const app = await fixture(t)
   await app.req('/api/unlock', {})
   const payment = (await app.disk()).payment
@@ -329,7 +330,7 @@ test('Windows Edge 通过后原子冻结；改稿、重启保留快照和历史�
   assert.deepEqual((await app.disk()).payment, payment)
 })
 
-test('历史冻结样包：并发 PDF 失败整包不可读，跨重启重试发布，同版停用生成器后逐字节重下', { skip: process.platform !== 'win32' }, async t => {
+test('历史冻结样包：并发 PDF 失败整包不可读，跨重启重试发布，同版停用生成器后逐字节重下', { skip: !canRunEdge }, async t => {
   let phase = 'pdf-failure', calls = 0
   const app = await fixture(t, false, undefined, async (snapshot, origin) => {
     calls++
@@ -384,7 +385,7 @@ test('历史冻结样包：并发 PDF 失败整包不可读，跨重启重试发
   assert.deepEqual((await app.disk()).payment, payment)
 })
 
-test('逐件报价提示在下载的三页 PDF 和三组 SVG 上完整可见', { skip: process.platform !== 'win32' }, async t => {
+test('逐件报价提示在下载的三页 PDF 和三组 SVG 上完整可见', { skip: !canRunEdge }, async t => {
   try { execFileSync('pdftoppm', ['-v'], { stdio: 'ignore' }) }
   catch (error) { if (error.code === 'ENOENT') return t.skip('逐页 PDF 栅格回归需要 pdftoppm'); throw error }
   const app = await fixture(t)
