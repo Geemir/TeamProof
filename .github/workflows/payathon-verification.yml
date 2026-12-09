@@ -1,0 +1,29 @@
+name: Payathon verification
+
+on:
+  push:
+    branches:
+      - feat/payathon-payment-readiness
+
+permissions:
+  contents: read
+
+jobs:
+  windows-edge:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify the installed Edge executable
+        shell: pwsh
+        run: |
+          $edge = Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application\msedge.exe'
+          if (-not (Test-Path $edge)) {
+            throw "Microsoft Edge is required for the four-view checks."
+          }
+      - run: npm test
