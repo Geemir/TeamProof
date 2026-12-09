@@ -157,3 +157,54 @@ test('沙箱请求使用服务端同一身份和核销键，断线后并发重�
     rmSync(directory, { recursive: true, force: true })
   }
 })
+
+test('供应商按新版清单定位混入的旧版名单', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'teamproof-supplier-'))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const { request } = await start(join(directory, 'project.json'))
+  async function json(path, body, owner) {
+    const response = await request(path, body, owner)
+    assert.equal(response.status, 200, path)
+    return response.json()
+  }
+  async function download(version, name) {
+    const response = await request(`/api/export/${version}/${name}?download`)
+    assert.equal(response.status, 200, name)
+    const header = response.headers.get('content-disposition')
+    assert.match(header, /^attachment; filename="[^"]+"$/)
+    return { name: header.split('"')[1], bytes: Buffer.from(await response.arrayBuffer()) }
+  }
+
+  await json('/api/unlock', {})
+  const project = await json('/api/project')
+  for (const member of project.members) {
+    await json('/api' + member.link, { preview: member.preview }, false)
+  }
+  const old = await json('/api/freeze', { revision: project.revision })
+  const oldCsv = await download(old.version, 'roster.csv')
+
+  const member = project.members[0]
+  const edited = await json('/api/edit', {
+    revision: project.revision, id: member.id, nickname: 'LINA', number: member.number, size: member.size
+  })
+  const changed = edited.members.find(row => row.id === member.id)
+  await json('/api' + changed.link, { preview: changed.preview }, false)
+  const current = await json('/api/freeze', { revision: edited.revision })
+  assert.notEqual(current.version, old.version)
+
+  const html = await download(current.version, 'proof.html')
+  const csv = await download(current.version, 'roster.csv')
+  const manifest = JSON.parse((await download(current.version, 'manifest.json')).bytes.toString('utf8'))
+  assert.equal(manifest.version, current.version)
+  assert.deepEqual(manifest.files.map(file => file.filename).sort(), [html.name, csv.name].sort())
+
+  const received = new Map([[html.name, html.bytes], [csv.name, csv.bytes]])
+  function mismatches() {
+    return manifest.files.filter(({ filename, sha256 }) =>
+      createHash('sha256').update(received.get(filename)).digest('hex') !== sha256
+    ).map(file => file.filename)
+  }
+  assert.deepEqual(mismatches(), [])
+  received.set(csv.name, oldCsv.bytes)
+  assert.deepEqual(mismatches(), ['TP-DEMO-01-R02-roster.csv'])
+})

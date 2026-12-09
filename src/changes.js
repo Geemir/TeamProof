@@ -5,6 +5,7 @@ export const fieldLabels = {
   size: '尺码',
   color: '公共配色',
   badge: '公共图案',
+  proof: '四视图设计版本',
 }
 
 export function printValues(project, member) {
@@ -14,6 +15,7 @@ export function printValues(project, member) {
     size: member.size,
     color: project.color,
     badge: project.badge ?? 'none',
+    ...(project.publishedProof && { proof: project.designVersion }),
   }
 }
 

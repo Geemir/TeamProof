@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>供应商文件核对 · 队样</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; background: #edf2f5; color: #17273b; font: 16px/1.65 "Microsoft YaHei", system-ui, sans-serif }
+  main { max-width: 46rem; margin: clamp(1rem,8vh,5rem) auto; padding: clamp(1rem,5vw,3rem); background: white; border-top: 6px solid #353d73 }
+  h1 { margin: 0; font-size: clamp(1.55rem,5vw,2.25rem) }
+  label { display: block; font-weight: 700 }
+  input { max-width: 100%; margin: .5rem 0 1rem; font: inherit }
+  input::file-selector-button { padding: .5rem .9rem; color: white; background: #353d73; border: 0; border-radius: .25rem; cursor: pointer }
+  #result { overflow-wrap: anywhere }
+  ul { list-style: none; padding: 0 }
+  li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .25rem 1rem; padding: .8rem 0; border-top: 1px solid #cbd5df }
+  strong { color: #175b42 }
+  .issue { color: #94360f }
+</style>
+<main>
+  <h1>供应商文件核对</h1>
+  <p>选择清单 JSON 和同包文件。四视图包包含 PDF、SVG、名单 CSV 和打样说明 TXT；旧版包含报价稿 HTML 和名单 CSV。文件仅在本机读取。</p>
+  <label for="files">选择收到的文件</label>
+  <input id="files" type="file" accept=".json,.html,.csv,.pdf,.svg,.txt" multiple>
+  <section id="result" aria-live="polite"></section>
+</main>
+<script type="module">
+/* inline verifier */
+const input = document.querySelector('#files')
+const result = document.querySelector('#result')
+const check = selectionHandler(({ message, id, version, rows }) => {
+  result.replaceChildren()
+  if (!rows) {
+    result.textContent = message
+    return
+  }
+  const summary = document.createElement('p')
+  summary.textContent = '来自所选清单：项目编号 ' + id + ' · 冻结版本 ' + version
+  const list = document.createElement('ul')
+  for (const { filename, status } of rows) {
+    const row = document.createElement('li')
+    const verdict = document.createElement('strong')
+    verdict.textContent = status
+    if (status !== '与所选清单一致') verdict.className = 'issue'
+    row.append(filename, verdict)
+    list.append(row)
+  }
+  result.append(summary, list)
+})
+input.addEventListener('change', () => check(Array.from(input.files)))
+</script>
+</html>
