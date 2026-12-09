@@ -1,16 +1,66 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>队样 TeamProof · 团服校对</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>队样 TeamProof — 团服印前校对与同版交付</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;600;700&family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;1,500;1,600&display=swap">
 <link rel="stylesheet" href="/style.css">
 </head>
-<body>
-<main>
-  <header class="brand"><span class="mark" aria-hidden="true">✓</span> 队样 <span class="english">TeamProof</span></header>
-  <div id="app"></div>
-  <p id="notice" role="status" aria-live="polite" hidden></p>
-</main>
+<body id="top">
+<header class="site-nav" id="site-nav">
+  <a class="nav-wordmark" href="#top">队样 <span>TeamProof</span></a>
+  <nav class="nav-links" aria-label="页面导航" id="nav-links">
+    <a href="#workflow">工作流程</a>
+    <a href="#demo">预检演示</a>
+    <a href="#workspace">本单校对</a>
+    <a href="#measurements">技术规格</a>
+  </nav>
+  <a class="btn btn-nav" id="nav-cta" href="/studio">四视图编辑器</a>
+</header>
+
+<div class="traveller-layer" id="traveller" aria-hidden="true">
+  <div class="traveller-specimen" id="traveller-specimen">
+    <svg viewBox="0 0 420 450" fill="none" xmlns="http://www.w3.org/2000/svg" role="presentation">
+      <defs>
+        <linearGradient id="tp-garment-grad" x1="60" y1="40" x2="360" y2="415" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#8FAAC5"/>
+          <stop offset="55%" stop-color="#867190"/>
+          <stop offset="100%" stop-color="#81527C"/>
+        </linearGradient>
+      </defs>
+      <!-- Garment cut-out silhouette in twilight cloud tones -->
+      <path d="M162 46 Q210 62 258 46 L316 64 Q344 74 360 112 L396 248 Q401 274 385 282 L336 292 Q324 274 318 238 L306 184 L302 388 Q299 406 286 410 Q210 424 134 410 Q121 406 118 388 L114 184 L102 238 Q96 274 84 292 L35 282 Q19 274 24 248 L60 112 Q76 74 104 64 Z" fill="url(#tp-garment-grad)" stroke="#FFFFFF" stroke-opacity=".55" stroke-width="1.5"/>
+      <!-- Collar & seam accents -->
+      <path d="M162 46 L168 28 Q210 18 252 28 L258 46 Q210 62 162 46 Z" fill="#81527C" stroke="#FFFFFF" stroke-opacity=".45" stroke-width="1.4"/>
+      <path d="M168 33 Q210 24 252 33" stroke="#FED4D8" stroke-opacity=".7" stroke-width="1.1" stroke-dasharray="2 3"/>
+      <path d="M114 184 Q112 118 124 72 M306 184 Q308 118 296 72" stroke="#FFFFFF" stroke-opacity=".28" stroke-width="1.1"/>
+      <path d="M118 378 Q210 392 302 378" stroke="#FFFFFF" stroke-opacity=".32" stroke-width="1.1"/>
+      <path d="M35 266 L86 276 M385 266 L334 276" stroke="#FFFFFF" stroke-opacity=".32" stroke-width="1.1"/>
+      <!-- Print-area registration frame -->
+      <rect x="138" y="106" width="144" height="218" rx="10" stroke="#FED4D8" stroke-opacity=".65" stroke-width="1.2" stroke-dasharray="4 4"/>
+      <!-- Specimen shield mark -->
+      <path d="M198 124 Q210 114 222 124 V136 Q221 141 210 147 Q199 141 198 136 Z" stroke="#FFFFFF" stroke-opacity=".95" stroke-width="1.5" fill="none"/>
+      <!-- Specimen back print -->
+      <text x="210" y="182" text-anchor="middle" fill="#FFFFFF" font-family="'Plus Jakarta Sans', -apple-system, sans-serif" font-size="16" font-weight="600" letter-spacing="4">LIN</text>
+      <text x="210" y="272" text-anchor="middle" fill="#FFFFFF" font-family="'Plus Jakarta Sans', -apple-system, sans-serif" font-size="84" font-weight="700" letter-spacing="-2">07</text>
+      <!-- Subtle hem label -->
+      <line x1="158" y1="306" x2="262" y2="306" stroke="#FED4D8" stroke-opacity=".5" stroke-width="1"/>
+      <text x="210" y="346" text-anchor="middle" fill="#FED4D8" font-family="'Plus Jakarta Sans', -apple-system, sans-serif" font-size="10.5" font-weight="600" letter-spacing="1.2">R01 校对样本</text>
+      <!-- Dimension callout in rose pink -->
+      <line x1="138" y1="88" x2="282" y2="88" stroke="#F573A1" stroke-width="1.4"/>
+      <circle cx="138" cy="88" r="2.8" fill="#F573A1"/>
+      <circle cx="282" cy="88" r="2.8" fill="#F573A1"/>
+      <text x="210" y="80" text-anchor="middle" fill="#81527C" font-family="'Plus Jakarta Sans', -apple-system, sans-serif" font-size="10" font-weight="600" letter-spacing="0.8">240 mm 背印区</text>
+    </svg>
+  </div>
+</div>
+
+<main id="app"></main>
+<p id="notice" role="status" aria-live="polite" hidden></p>
+
 <script type="module" src="/app.js"></script>
 </body>
 </html>

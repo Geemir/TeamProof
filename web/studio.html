@@ -1,104 +1,177 @@
 <!doctype html>
 <html lang="zh-CN">
-  <meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>四视图选稿 · 队样 TeamProof</title>
-  <link rel="stylesheet" href="/style.css" /><link rel="stylesheet" href="/studio.css" />
-  <main>
-    <header>
-      <a href="/">返回团服校对</a>
-      <h1>四视图选稿</h1>
-      <p id="target"></p>
-      <button id="review" hidden></button>
-      <button id="publish" hidden>发布为成员校对稿</button>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>四视图选稿与整队预检 — 队样 TeamProof</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;600;700&family=Plus+Jakarta+Sans:ital,wght@0,400;0,500;0,600;0,700;1,500;1,600&display=swap" />
+  <link rel="stylesheet" href="/style.css" />
+  <link rel="stylesheet" href="/studio.css" />
+</head>
+<body>
+  <header class="site-nav">
+    <a class="nav-wordmark" href="/">队样 <span>TeamProof</span></a>
+    <nav class="nav-links" aria-label="编辑器分区">
+      <a href="#editor">图层编辑</a>
+      <a href="#candidates">排版候选</a>
+      <a href="#preflight">整队预检</a>
+    </nav>
+    <a class="btn btn-nav btn-secondary" href="/">返回团服校对</a>
+  </header>
+
+  <main class="studio-main">
+    <header class="studio-header">
+      <div>
+        <p class="eyebrow">四视图编辑器</p>
+        <h1>四视图选稿与<em>印前校验</em></h1>
+        <p id="target" class="studio-target"></p>
+      </div>
+      <div class="studio-header-actions">
+        <button id="review" class="btn-secondary" hidden></button>
+        <button id="publish" hidden>发布为成员校对稿</button>
+      </div>
     </header>
-    <div class="controls">
-      <label>导入 v1 项目 <input type="file" accept=".json,application/json" id="file" /></label
-      ><button id="save">下载当前稿 JSON</button>
+
+    <div class="progress-track studio-steps" aria-label="四视图工作流指引">
+      <div class="progress-node is-active">
+        <span class="progress-dot">1</span>
+        <span>调整图层与位置</span>
+      </div>
+      <div class="progress-node">
+        <span class="progress-dot">2</span>
+        <span>对比排版候选</span>
+      </div>
+      <div class="progress-node">
+        <span class="progress-dot">3</span>
+        <span>运行整队预检</span>
+      </div>
+      <div class="progress-node">
+        <span class="progress-dot">4</span>
+        <span>发布成员校对稿</span>
+      </div>
     </div>
-    <p id="notice" role="status"></p>
-    <label
-      >视图
-      <select id="view">
-        <option value="front">正面</option>
-        <option value="back">背面</option>
-        <option value="left">左侧</option>
-        <option value="right">右侧</option>
-      </select></label
-    >
-    <div class="workspace">
-      <section>
-        <h2>当前稿</h2>
-        <div id="original"></div>
+
+    <div class="controls studio-toolbar">
+      <label class="file-label">导入 v1 项目 JSON <input type="file" accept=".json,application/json" id="file" /></label>
+      <label class="view-label">当前视图
+        <select id="view">
+          <option value="front">正面</option>
+          <option value="back">背面</option>
+          <option value="left">左侧</option>
+          <option value="right">右侧</option>
+        </select>
+      </label>
+      <button id="save" type="button" class="btn-secondary">下载当前稿 JSON</button>
+    </div>
+
+    <p id="notice" role="status" class="studio-notice"></p>
+
+    <div class="workspace" id="editor">
+      <section class="studio-panel">
+        <p class="eyebrow">当前画布</p>
+        <h2>预览视图</h2>
+        <div id="original" class="canvas-frame"></div>
       </section>
-      <section>
+      <section class="studio-panel">
+        <p class="eyebrow">图层属性</p>
         <h2>编辑图层</h2>
-        <form id="edit">
+        <form id="edit" class="studio-form">
           <label>图层<select id="layer"></select></label>
           <label id="text-row">文字<input id="text" maxlength="160" /></label>
           <label>横坐标<input id="x" type="number" min="0" max="600" step="any" required /></label>
           <label>纵坐标<input id="y" type="number" min="0" max="550" step="any" required /></label>
           <label>尺寸<input id="size" type="number" min="1" max="600" step="any" required /></label>
-          <label>角度<input id="angle" type="number" min="-360" max="360" step="any" required /></label>
-          <button>应用图层修改</button>
+          <label>角度 (°)<input id="angle" type="number" min="-360" max="360" step="any" required /></label>
+          <button type="submit">应用图层修改</button>
         </form>
       </section>
     </div>
-    <section>
-      <h2>生成排版候选</h2>
-      <form id="brief">
+
+    <section class="studio-panel studio-section" id="candidates">
+      <p class="eyebrow">自动排版</p>
+      <h2>排版候选</h2>
+      <p class="lede">勾选参与排版的字层，设定读向、字距与可选禁放区。原稿与候选按同一套画布边界与禁放区规则检查，点击「选用此稿」才会覆盖当前设计。</p>
+      <form id="brief" class="studio-form brief-form">
         <fieldset>
           <legend>参与排版的文字（按图层顺序读取）</legend>
           <div id="selection"></div>
         </fieldset>
-        <label
-          >读向<select id="direction">
-            <option value="up">自下向上</option>
-            <option value="down">自上向下</option>
-            <option value="right">从左至右</option>
-            <option value="left">从右至左</option>
-          </select></label
-        >
-        <label>字层中心距<input id="gap" type="number" value="35" min="1" max="100" required /></label>
-        <label>本视图禁放区<input id="zone" placeholder="横坐标,纵坐标,宽,高（可留空）" /></label>
-        <div>
-          <button value="manual">比较手选模板</button> <button value="model">请求模型候选</button>
+        <div class="brief-grid">
+          <label>读向
+            <select id="direction">
+              <option value="up">自下向上</option>
+              <option value="down">自上向下</option>
+              <option value="right">从左至右</option>
+              <option value="left">从右至左</option>
+            </select>
+          </label>
+          <label>字层中心距<input id="gap" type="number" value="35" min="1" max="100" required /></label>
+          <label>本视图禁放区<input id="zone" placeholder="横坐标,纵坐标,宽,高（可留空）" /></label>
+        </div>
+        <div class="actions">
+          <button value="manual" class="btn-secondary">比较手选模板</button>
+          <button value="model">请求模型候选</button>
         </div>
       </form>
     </section>
+
     <div id="choices" aria-live="polite"></div>
-    <section id="preflight">
+
+    <section id="preflight" class="studio-panel studio-section">
+      <p class="eyebrow">整队核验</p>
       <h2>整队印前预检</h2>
-      <p>
-        先为当前视图核对印区。检查弧排时，在上方勾选字层并选好读向，以正确稿记录基准曲线，再校对后续改稿。
+      <p class="lede">
+        先为当前视图核对印区。检查弧排时，在上方勾选字层并选好读向，以正确稿记录基准曲线，再校对后续改稿。可导入 12 人错样体验重号、缺昵称、越界与号码错印定位。
       </p>
-      <label>当前视图印区（横坐标,纵坐标,宽,高）<input id="pf-area" /></label>
-      <label>目标字串 <input id="pf-word" /></label>
-      <label>字母相对切线的角度 <input id="pf-offset" type="number" step="any" value="90" /></label>
-      <button type="button" id="pf-baseline">记录基准曲线</button>
-      <button type="button" id="pf-clear-arc">移除当前基准</button>
-      <p id="pf-arc-note"></p>
-      <label
-        >背面昵称图层
-        <select id="pf-nickname"></select
-      ></label>
-      <label
-        >背面号码图层
-        <select id="pf-number"></select
-      ></label>
-      <p>
-        <label>导入名单 CSV <input id="pf-file" type="file" accept=".csv,text/csv" /></label> ·
-        <a href="/examples/preflight.csv" download>下载 12 人错样</a>
-      </p>
-      <label>名单 CSV（可直接修改）<textarea id="pf-csv" rows="5"></textarea></label>
-      <button type="button" id="pf-run">运行整队预检</button>
-      <p id="pf-status" role="status"></p>
-      <ul id="pf-issues"></ul>
-      <h3>逐件核对</h3>
-      <div id="pf-members"></div>
-      <p id="pf-location" aria-live="polite"></p>
-      <div id="pf-preview"></div>
-      <button type="button" id="pf-confirm" hidden>记录本机校对确认</button>
+
+      <div class="pf-grid">
+        <label>当前视图印区（横坐标,纵坐标,宽,高）<input id="pf-area" /></label>
+        <label>目标字串<input id="pf-word" /></label>
+        <label>字母相对切线的角度 (°)<input id="pf-offset" type="number" step="any" value="90" /></label>
+      </div>
+      <div class="pf-bind-grid">
+        <label>背面昵称图层<select id="pf-nickname"></select></label>
+        <label>背面号码图层<select id="pf-number"></select></label>
+      </div>
+
+      <div class="actions pf-actions">
+        <button type="button" id="pf-baseline" class="btn-secondary">记录基准曲线</button>
+        <button type="button" id="pf-clear-arc" class="btn-secondary">移除当前基准</button>
+      </div>
+      <p id="pf-arc-note" class="muted"></p>
+
+      <div class="pf-csv-bar">
+        <label class="file-label">导入名单 CSV <input id="pf-file" type="file" accept=".csv,text/csv" /></label>
+        <a class="btn btn-secondary" href="/examples/preflight.csv" download>下载 12 人错样 CSV</a>
+      </div>
+
+      <label class="pf-csv-wrap">名单 CSV（可直接修改）<textarea id="pf-csv" rows="5"></textarea></label>
+
+      <div class="actions pf-actions">
+        <button type="button" id="pf-run">运行整队预检</button>
+      </div>
+
+      <p id="pf-status" role="status" class="pf-status"></p>
+      <ul id="pf-issues" class="pf-issues"></ul>
+
+      <div class="pf-inspect-block">
+        <h3>逐件核对</h3>
+        <div id="pf-members" class="pf-members"></div>
+        <p id="pf-location" aria-live="polite" class="diff-note"></p>
+        <div id="pf-preview" class="pf-preview"></div>
+        <button type="button" id="pf-confirm" hidden>记录本机校对确认</button>
+      </div>
     </section>
   </main>
+  <footer class="studio-footer">
+    <div class="footer-strip">
+      <span>队样 TeamProof 四视图编辑器</span>
+      <span>600 × 550 画布基准</span>
+      <a href="/">返回团服校对首页</a>
+    </div>
+  </footer>
   <script type="module" src="/studio-app.js"></script>
+</body>
 </html>
