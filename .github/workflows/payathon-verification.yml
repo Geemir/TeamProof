@@ -1,0 +1,56 @@
+name: Payathon verification
+
+on:
+  push:
+    branches:
+      - feat/payathon-payment-readiness
+
+permissions:
+  contents: read
+
+jobs:
+  windows-edge:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify the installed Edge executable
+        shell: pwsh
+        run: |
+          $edge = Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application\msedge.exe'
+          if (-not (Test-Path $edge)) {
+            throw "Microsoft Edge is required for the four-view checks."
+          }
+      - name: Install Poppler for PDF raster verification
+        shell: pwsh
+        run: |
+          choco install poppler --version=26.9.0 --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Command pdftoppm -ErrorAction Stop | Out-Null
+      - run: npm test
+
+  macos-edge:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install Microsoft Edge and Poppler
+        run: |
+          if [ ! -x "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge" ]; then
+            brew install --cask microsoft-edge
+          fi
+          if ! command -v pdftoppm >/dev/null; then
+            brew install poppler
+          fi
+          test -x "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"
+      - run: npm test

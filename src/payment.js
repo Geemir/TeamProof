@@ -1,4 +1,8 @@
 const watchaBase = 'https://pay.watcha.cn'
+const insufficientQuota = Symbol('insufficient_quota')
+
+const validQuota = entitlement => entitlement?.type === 'quota' &&
+  Number.isInteger(entitlement.remaining) && entitlement.remaining >= 0
 
 export function watchaPurchaseUrl(value) {
   if (typeof value !== 'string') return null
@@ -13,7 +17,26 @@ export function watchaPurchaseUrl(value) {
   }
 }
 
-export function createSandboxPayment({ key, entitlementId, fetcher = fetch }) {
+export function paymentSettings(env) {
+  const sandbox = {
+    key: env.TEAMPROOF_WATCHA_SANDBOX_KEY,
+    entitlementId: env.TEAMPROOF_WATCHA_SANDBOX_ENTITLEMENT_ID
+  }
+  const live = {
+    key: env.TEAMPROOF_WATCHA_LIVE_KEY,
+    entitlementId: env.TEAMPROOF_WATCHA_LIVE_ENTITLEMENT_ID
+  }
+  const hasSandbox = Boolean(sandbox.key || sandbox.entitlementId)
+  const hasLive = Boolean(live.key || live.entitlementId)
+  if (hasSandbox && hasLive) throw Error('爱猹收沙箱与正式配置须在不同服务实例使用')
+
+  if (!hasSandbox && !hasLive) return { mode: 'simulation', filename: 'simulation.json', credentials: null }
+  const credentials = hasLive ? live : sandbox
+  if (!credentials.key || !credentials.entitlementId) throw Error('请同时配置同一环境的爱猹收 Key 和权益 ID')
+  return { mode: hasLive ? 'live' : 'sandbox', filename: hasLive ? 'live.json' : 'sandbox.json', credentials }
+}
+
+export function createWatchaPayment({ key, entitlementId, fetcher = fetch }) {
   async function call(operation, values) {
     let response
     try {
@@ -26,23 +49,27 @@ export function createSandboxPayment({ key, entitlementId, fetcher = fetch }) {
       })
       const payload = await response.json()
       if (response.ok) return payload
-      if (response.status === 409 && payload?.error?.code === 'insufficient_quota') return null
+      if (operation === 'consume' && response.status === 409 && payload?.error?.code === 'insufficient_quota') {
+        return insufficientQuota
+      }
     } catch {
       throw new Error('爱猹收请求暂时无法确认，请稍后重试')
     }
-    throw new Error('爱猹收未返回有效结果，请检查沙箱配置')
+    throw new Error('爱猹收未返回有效结果，请检查爱猹收配置')
   }
 
   return {
     async access(userId) {
       const result = await call('access', { user_id: userId })
-      if (!result || result.entitlement?.type !== 'quota' ||
+      if (!result || !validQuota(result.entitlement) ||
         !['granted', 'purchase_required', 'unavailable'].includes(result.access) ||
-        !Number.isInteger(result.entitlement.remaining) || result.entitlement.remaining < 0 ||
         (result.access === 'unavailable' && result.reason?.code !== 'purchasing_suspended')) {
-        throw new Error('沙箱未返回可核验的额度，请检查商品类型')
+        throw new Error('爱猹收未返回可核验的额度，请检查商品类型')
       }
-      return { remaining: result.entitlement.remaining, purchaseUrl: watchaPurchaseUrl(result.purchase?.url) }
+      return {
+        remaining: result.entitlement.remaining,
+        purchaseUrl: result.access === 'unavailable' ? null : watchaPurchaseUrl(result.purchase?.url)
+      }
     },
     async consume(userId, projectId) {
       const result = await call('consume', {
@@ -50,12 +77,16 @@ export function createSandboxPayment({ key, entitlementId, fetcher = fetch }) {
         amount: 1,
         idempotency_key: 'teamproof:' + userId + ':' + projectId
       })
-      if (result === null) return false
-      if (result.consumed !== 1) throw new Error('暂时无法确认核销结果，请用原订单重试')
+      if (result === insufficientQuota) return false
+      if (result?.consumed !== 1 || !validQuota(result.entitlement)) {
+        throw new Error('暂时无法确认核销结果，请用原订单重试')
+      }
       return true
     }
   }
 }
+
+export const createSandboxPayment = createWatchaPayment
 
 export function sandboxUnlock(store, payment) {
   let inFlight
@@ -73,7 +104,9 @@ export function sandboxUnlock(store, payment) {
       draft.payment.pending = false
       draft.payment.unlocked = consumed
     })
-    return { unlocked: consumed }
+    if (consumed) return { unlocked: true }
+    const { purchaseUrl } = await payment.access(state.ownerId)
+    return { unlocked: false, purchaseUrl }
   }
 
   return () => {

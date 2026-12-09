@@ -21,10 +21,16 @@ async function pageSocket(profile, url, signal) {
   signal.throwIfAborted()
 }
 
-export async function withEdgePage(origin, run, { executable, timeout = 45000 } = {}) {
-  executable ??= [process.env['ProgramFiles(x86)'], process.env.ProgramFiles, process.env.LOCALAPPDATA]
-    .filter(Boolean).map(dir => join(dir, 'Microsoft', 'Edge', 'Application', 'msedge.exe')).find(existsSync)
-  if (!executable || !existsSync(executable)) throw Error('找不到 Windows 桌面版 Edge')
+export function installedEdge() {
+  const candidates = process.platform === 'darwin'
+    ? ['/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge']
+    : [process.env['ProgramFiles(x86)'], process.env.ProgramFiles, process.env.LOCALAPPDATA]
+      .filter(Boolean).map(dir => join(dir, 'Microsoft', 'Edge', 'Application', 'msedge.exe'))
+  return candidates.find(existsSync)
+}
+
+export async function withEdgePage(origin, run, { executable = installedEdge(), timeout = 45000 } = {}) {
+  if (!executable || !existsSync(executable)) throw Error('找不到桌面版 Edge')
   const profile = await mkdtemp(join(tmpdir(), 'teamproof-canvas-'))
   const url = origin + '/canvas-check'
   const child = spawn(executable, ['--headless', '--no-first-run', '--disable-background-networking',
@@ -50,7 +56,7 @@ export async function withEdgePage(origin, run, { executable, timeout = 45000 } 
     socket = await pageSocket(profile, url, signal)
     await once(socket, 'open', { signal })
     const { product } = await command('Browser.getVersion')
-    if (!/^Edg\/\d+\.\d+\.\d+\.\d+$/.test(product)) throw Error('无法识别 Windows Edge 版本')
+    if (!/^Edg\/\d+\.\d+\.\d+\.\d+$/.test(product)) throw Error('无法识别 Edge 版本')
     while (true) {
       const page = await command('Runtime.evaluate', { expression: 'location.href + "|" + document.title' })
       if (page.result.value === url + '|画布预检') break

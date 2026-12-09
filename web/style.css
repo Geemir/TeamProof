@@ -15,8 +15,11 @@ button,.jump{border-radius:8px;border:1px solid #2a5541;background:#2a5541;color
 button:disabled{background:#edf0eb;border-color:#d2dcd4;color:#647269;cursor:default}button:not(:disabled):hover,.jump:hover{background:#1c4735}
 a{color:#24553c;text-underline-offset:3px}.actions{display:flex;align-items:end;gap:10px;flex-wrap:wrap}.small{margin-top:14px;font-size:.85rem}.small button,.summary>button,.member-view button:last-child{background:white;color:#24553c;margin-top:8px}.member-view button{margin-right:8px}
 form p:not(:empty){margin:7px 0;font-size:.83rem}form button{margin-top:8px}.error{color:#9a341d}.good{color:#226443;font-weight:680}
+.payment-panel{margin:12px 0 18px;padding:12px 15px;border:1px solid #d9e1d7;border-radius:10px;background:#f7faf6}.payment-panel .actions{margin-top:8px}
 #notice:not([hidden]){position:sticky;bottom:8px;background:#f3ebd7;border:1px solid #d6c3a1;border-radius:10px;padding:12px 16px;margin-top:12px;box-shadow:0 2px 8px #17273b15}
 .member-view{max-width:620px}.member-view h1{font-size:2rem}.member-view .garment{border-radius:10px;margin:14px 0}
 .proof-views{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:12px}
 .proof-views figure{margin:0;padding:8px;background:#f2f5f3;border-radius:8px}.proof-views figcaption{font-weight:650}.proof-views svg{display:block;width:100%}
 @media(max-width:860px){.roster{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:600px){.roster{grid-template-columns:1fr}main{padding:15px 14px 36px}}
+
+.hero > button{margin-top:18px}

@@ -5,8 +5,9 @@ import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { approve, previewKey, reviseMember, rosterErrors, sizes, status } from './src/proof.js'
 import { organizationStores } from './src/organizations.js'
+import { parsePublicOrigin } from './src/deployment.js'
 import { badgeLabels, differences, planChange, printValues } from './src/changes.js'
-import { createSandboxPayment, sandboxUnlock } from './src/payment.js'
+import { createWatchaPayment, paymentSettings, sandboxUnlock } from './src/payment.js'
 import { deliveryFiles, freezeSnapshot } from './src/delivery.js'
 import { personalized, publication } from './src/studio.js'
 import { isDeepStrictEqual } from 'node:util'
@@ -91,6 +92,8 @@ function projectView(state) {
     organization: state.organization, badge: project.badge ?? 'none', lastChange: state.history?.at(-1) ?? null,
     revision: project.revision, designVersion: project.designVersion, color: project.color,
     unlocked: state.payment.unlocked,
+    paymentPending: !state.payment.unlocked && Boolean(state.payment.pending),
+    demo: project.id === 'TP-DEMO-01' || Boolean(project.demo),
     hasPublishedProof: !!project.publishedProof,
     exportVersion: snapshot && !snapshot.kind ? version : null,
     ...(project.publishedProof && {
@@ -102,16 +105,27 @@ function projectView(state) {
   }
 }
 
-export function createTeamProofServer({ dataFile, payment = null, inspect = inspectInEdge, renderSupplier }) {
+export function createTeamProofServer({
+  dataFile, payment = null, mode = payment ? 'sandbox' : 'simulation',
+  inspect = inspectInEdge, renderSupplier, publicOrigin, demoEnabled = false
+}) {
+  if (demoEnabled && mode !== 'simulation') throw Error('三人试单入口只支持模拟环境')
+  const hostedOrigin = parsePublicOrigin(publicOrigin)
   const supplierFile = supplierPackages(dataFile, renderSupplier)
   const registry = organizationStores(dataFile)
   const unlockers = new WeakMap()
   const checking = new WeakMap()
-  const mode = payment ? 'sandbox' : 'simulation'
+  if (Boolean(payment) !== ['sandbox', 'live'].includes(mode)) throw Error('支付模式与服务端配置不一致')
 
-  async function handleRequest(request, response, origin) {
+  function ownerCookie(store) {
+    return 'teamproof-owner=' + store.read().ownerToken + '; Path=/; HttpOnly; SameSite=Strict' +
+      (hostedOrigin ? '; Secure' : '')
+  }
+
+  async function handleRequest(request, response, localOrigin) {
+    const origin = hostedOrigin ?? localOrigin
     try {
-      if (request.headers.host !== new URL(origin).host) throw error(403, '请使用启动时显示的本机地址')
+      if (request.headers.host !== new URL(origin).host) throw error(403, '请使用服务配置的访问地址')
       const url = new URL(request.url, origin)
       let pathname = url.pathname
       const searchParams = url.searchParams
@@ -124,12 +138,25 @@ export function createTeamProofServer({ dataFile, payment = null, inspect = insp
       const ownerStore = registry.owner(cookie)
 
       const entry = pathname.match(/^\/organizer\/([\w-]+)$/)
-      if (method === 'GET' && entry && registry.owner(entry[1])) {
-        response.writeHead(303, {
-          Location: '/',
-          'Set-Cookie': 'teamproof-owner=' + entry[1] + '; Path=/; HttpOnly; SameSite=Strict'
-        }).end()
+      const entryStore = method === 'GET' && entry && registry.owner(entry[1])
+      if (entryStore) {
+        response.writeHead(303, { Location: '/', 'Set-Cookie': ownerCookie(entryStore) }).end()
         return
+      }
+
+      if (pathname === '/api/demo') {
+        if (method === 'GET') return json(response, { available: demoEnabled })
+        if (!demoEnabled) throw error(404, '当前站点未开放三人试单')
+        if (method !== 'POST') throw error(405, '请使用 POST')
+        if (request.headers.origin !== origin) throw error(403, '请从当前页面开启试单')
+        await jsonBody(request, origin)
+        if (ownerStore && !ownerStore.read().project.demo) {
+          throw error(409, '当前已有组织者项目，请用无痕窗口打开试单')
+        }
+        const demo = ownerStore || registry.createDemo()
+        if (!demo) throw error(503, '本轮试单名额已满')
+        response.setHeader('Set-Cookie', ownerCookie(demo))
+        return json(response, { ...projectView(demo.read()), mode })
       }
 
       if (pathname === '/canvas-check' && method === 'GET') {
@@ -367,15 +394,18 @@ export function createTeamProofServer({ dataFile, payment = null, inspect = insp
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  const key = process.env.TEAMPROOF_WATCHA_SANDBOX_KEY
-  const entitlementId = process.env.TEAMPROOF_WATCHA_SANDBOX_ENTITLEMENT_ID
-  if (Boolean(key) !== Boolean(entitlementId)) throw new Error('爱猹收沙箱需要同时配置服务端 Key 与权益 ID')
-  const payment = key ? createSandboxPayment({ key, entitlementId }) : null
-  const file = payment ? 'sandbox.json' : 'simulation.json'
-  const dataFile = resolve(process.env.TEAMPROOF_DATA_DIR || '.teamproof', file)
-  const { server, organizerPath } = createTeamProofServer({ dataFile, payment })
+  const { mode, filename, credentials } = paymentSettings(process.env)
+  const payment = credentials ? createWatchaPayment(credentials) : null
+  const demoEnabled = process.env.TEAMPROOF_REVIEW_DEMO === '1'
+  const dataFile = resolve(process.env.TEAMPROOF_DATA_DIR || '.teamproof', demoEnabled ? 'review-demo.json' : filename)
+  const publicOrigin = parsePublicOrigin(process.env.TEAMPROOF_PUBLIC_ORIGIN)
+  const { server, organizerPath } = createTeamProofServer({ dataFile, payment, mode, publicOrigin, demoEnabled })
   server.listen(Number(process.env.PORT ?? 3000), '127.0.0.1', () => {
-    console.log('队样组织者入口 http://127.0.0.1:' + server.address().port + organizerPath)
-    console.log(payment ? '支付模式：爱猹收沙箱' : '支付模式：本地模拟，无真实扣款')
+    const localOrigin = 'http://127.0.0.1:' + server.address().port
+    console.log(publicOrigin || demoEnabled ? '队样站点 ' + (publicOrigin ?? localOrigin) :
+      '队样组织者入口 ' + localOrigin + organizerPath)
+    console.log('支付模式：' + {
+      simulation: '本地模拟，无真实扣款', sandbox: '爱猹收沙箱', live: '爱猹收正式收款'
+    }[mode])
   })
 }
