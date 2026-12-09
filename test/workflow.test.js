@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { createTeamProofServer } from '../server.js'
+import { parsePublicOrigin } from '../src/deployment.js'
 import { provisionOrganization } from '../src/organizations.js'
 import { openProjectStore } from '../src/store.js'
 import { createSandboxPayment, paymentSettings, sandboxUnlock } from '../src/payment.js'
@@ -26,12 +27,13 @@ test('模拟、沙箱和正式服务使用各自的订单文件，缺项或混�
   }), /不同服务实例/)
 })
 
-async function start(dataFile, payment) {
-  const { handleRequest, organizerPath } = createTeamProofServer({ dataFile, payment })
-  const origin = 'http://127.0.0.1:3000'
+async function start(dataFile, payment, publicOrigin) {
+  const { handleRequest, organizerPath } = createTeamProofServer({ dataFile, payment, publicOrigin })
+  const localOrigin = 'http://127.0.0.1:3000'
+  const origin = publicOrigin ?? localOrigin
   async function send(path, { method, headers, body }) {
     const request = Readable.from(body ? [Buffer.from(body)] : [])
-    Object.assign(request, { url: path, method, headers: { host: '127.0.0.1:3000', ...headers } })
+    Object.assign(request, { url: path, method, headers: { host: new URL(origin).host, ...headers } })
     const responseHeaders = new Headers()
     let code = 200
     let output
@@ -46,7 +48,7 @@ async function start(dataFile, payment) {
       },
       end(contents) { output = contents }
     }
-    await handleRequest(request, response, origin)
+    await handleRequest(request, response, localOrigin)
     return new Response(output, { status: code, headers: responseHeaders })
   }
   async function signIn(path = organizerPath) {
@@ -61,8 +63,41 @@ async function start(dataFile, payment) {
       body: body ? JSON.stringify(body) : undefined
     })
   }
-  return { request: await signIn(), signIn }
+  return { request: await signIn(), signIn, send, organizerPath }
 }
+
+test('HTTPS 反代使用指定域名、HTTPS 会话和同源改稿，成员链接沿用公网入口', async t => {
+  assert.equal(parsePublicOrigin('https://review.example/'), 'https://review.example')
+  for (const invalid of ['http://review.example', 'https://review.example/demo',
+    'https://review.example/?a=1', 'https://person@review.example', 'https://review.example/#test']) {
+    assert.throws(() => parsePublicOrigin(invalid), /HTTPS/)
+  }
+  const directory = mkdtempSync(join(tmpdir(), 'teamproof-deployment-'))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const app = await start(join(directory, 'simulation.json'), null, 'https://review.example')
+
+  const session = await app.send(app.organizerPath, { method: 'GET' })
+  assert.equal(session.status, 303)
+  assert.match(session.headers.get('set-cookie'), /; HttpOnly; SameSite=Strict; Secure$/)
+  const wrongHost = await app.send(app.organizerPath, {
+    method: 'GET', headers: { host: 'other.example', 'x-forwarded-host': 'review.example' }
+  })
+  assert.equal(wrongHost.status, 403)
+  const cookie = session.headers.get('set-cookie').split(';')[0]
+  const crossOrigin = await app.send('/api/unlock', {
+    method: 'POST', body: '{}',
+    headers: { cookie, 'content-type': 'application/json', origin: 'https://other.example' }
+  })
+  assert.equal(crossOrigin.status, 403)
+  assert.equal((await (await app.request('/api/project')).json()).unlocked, false)
+
+  assert.equal((await app.request('/api/unlock', {})).status, 200)
+  const { members } = await (await app.request('/api/project')).json()
+  const memberPage = await app.request(members[0].link, undefined, false)
+  assert.equal(memberPage.status, 200)
+  const proof = await app.request('/api' + members[0].link, undefined, false)
+  assert.equal((await proof.json()).member.nickname, 'LIN')
+})
 
 test('本地订单在重启后恢复，成员隔离，旧版拒绝，导出保持冻结版本', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'teamproof-test-'))

@@ -5,6 +5,7 @@ import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { approve, previewKey, reviseMember, rosterErrors, sizes, status } from './src/proof.js'
 import { organizationStores } from './src/organizations.js'
+import { parsePublicOrigin } from './src/deployment.js'
 import { badgeLabels, differences, planChange, printValues } from './src/changes.js'
 import { createWatchaPayment, paymentSettings, sandboxUnlock } from './src/payment.js'
 import { deliveryFiles, freezeSnapshot } from './src/delivery.js'
@@ -102,16 +103,21 @@ function projectView(state) {
   }
 }
 
-export function createTeamProofServer({ dataFile, payment = null, mode = payment ? 'sandbox' : 'simulation', inspect = inspectInEdge, renderSupplier }) {
+export function createTeamProofServer({
+  dataFile, payment = null, mode = payment ? 'sandbox' : 'simulation',
+  inspect = inspectInEdge, renderSupplier, publicOrigin
+}) {
+  const hostedOrigin = parsePublicOrigin(publicOrigin)
   const supplierFile = supplierPackages(dataFile, renderSupplier)
   const registry = organizationStores(dataFile)
   const unlockers = new WeakMap()
   const checking = new WeakMap()
   if (Boolean(payment) !== ['sandbox', 'live'].includes(mode)) throw Error('支付模式与服务端配置不一致')
 
-  async function handleRequest(request, response, origin) {
+  async function handleRequest(request, response, localOrigin) {
+    const origin = hostedOrigin ?? localOrigin
     try {
-      if (request.headers.host !== new URL(origin).host) throw error(403, '请使用启动时显示的本机地址')
+      if (request.headers.host !== new URL(origin).host) throw error(403, '请使用服务配置的访问地址')
       const url = new URL(request.url, origin)
       let pathname = url.pathname
       const searchParams = url.searchParams
@@ -127,7 +133,8 @@ export function createTeamProofServer({ dataFile, payment = null, mode = payment
       if (method === 'GET' && entry && registry.owner(entry[1])) {
         response.writeHead(303, {
           Location: '/',
-          'Set-Cookie': 'teamproof-owner=' + entry[1] + '; Path=/; HttpOnly; SameSite=Strict'
+          'Set-Cookie': 'teamproof-owner=' + entry[1] + '; Path=/; HttpOnly; SameSite=Strict' +
+            (hostedOrigin ? '; Secure' : '')
         }).end()
         return
       }
@@ -370,9 +377,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const { mode, filename, credentials } = paymentSettings(process.env)
   const payment = credentials ? createWatchaPayment(credentials) : null
   const dataFile = resolve(process.env.TEAMPROOF_DATA_DIR || '.teamproof', filename)
-  const { server, organizerPath } = createTeamProofServer({ dataFile, payment, mode })
+  const publicOrigin = parsePublicOrigin(process.env.TEAMPROOF_PUBLIC_ORIGIN)
+  const { server, organizerPath } = createTeamProofServer({ dataFile, payment, mode, publicOrigin })
   server.listen(Number(process.env.PORT ?? 3000), '127.0.0.1', () => {
-    console.log('队样组织者入口 http://127.0.0.1:' + server.address().port + organizerPath)
+    console.log(publicOrigin ? '队样站点 ' + publicOrigin :
+      '队样组织者入口 http://127.0.0.1:' + server.address().port + organizerPath)
     console.log('支付模式：' + {
       simulation: '本地模拟，无真实扣款', sandbox: '爱猹收沙箱', live: '爱猹收正式收款'
     }[mode])
