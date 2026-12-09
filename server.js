@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url'
 import { approve, previewKey, reviseMember, rosterErrors, sizes, status } from './src/proof.js'
 import { organizationStores } from './src/organizations.js'
 import { badgeLabels, differences, planChange, printValues } from './src/changes.js'
-import { createSandboxPayment, sandboxUnlock } from './src/payment.js'
+import { alipayUnlock, createAlipayPayment, createSandboxPayment, sandboxUnlock } from './src/payment.js'
 import { deliveryFiles, freezeSnapshot } from './src/delivery.js'
 import { personalized, publication } from './src/studio.js'
 import { isDeepStrictEqual } from 'node:util'
@@ -77,7 +77,7 @@ function memberView(project, member, issues) {
   }
 }
 
-function projectView(state) {
+function projectView(state, price = '19.90') {
   const { project } = state
   const issues = rosterErrors(project.members)
   const members = project.members.map(member => ({
@@ -91,6 +91,8 @@ function projectView(state) {
     organization: state.organization, badge: project.badge ?? 'none', lastChange: state.history?.at(-1) ?? null,
     revision: project.revision, designVersion: project.designVersion, color: project.color,
     unlocked: state.payment.unlocked,
+    tradeNo: state.payment.tradeNo ?? null,
+    price,
     hasPublishedProof: !!project.publishedProof,
     exportVersion: snapshot && !snapshot.kind ? version : null,
     ...(project.publishedProof && {
@@ -102,16 +104,32 @@ function projectView(state) {
   }
 }
 
-export function createTeamProofServer({ dataFile, payment = null, inspect = inspectInEdge, renderSupplier }) {
+export function createTeamProofServer({
+  dataFile,
+  payment = null,
+  paymentMode = null,
+  alipay = null,
+  publicHost = false,
+  inspect = inspectInEdge,
+  renderSupplier
+}) {
   const supplierFile = supplierPackages(dataFile, renderSupplier)
   const registry = organizationStores(dataFile)
   const unlockers = new WeakMap()
   const checking = new WeakMap()
-  const mode = payment ? 'sandbox' : 'simulation'
+  const mode = paymentMode ?? (alipay ? 'live' : (payment ? 'sandbox' : 'simulation'))
+  const price = alipay?.amount ?? (Number.isFinite(Number(process.env.TEAMPROOF_PRICE)) && Number(process.env.TEAMPROOF_PRICE) > 0
+    ? Number(process.env.TEAMPROOF_PRICE).toFixed(2)
+    : '19.90')
 
   async function handleRequest(request, response, origin) {
     try {
-      if (request.headers.host !== new URL(origin).host) throw error(403, '请使用启动时显示的本机地址')
+      if (publicHost && request.headers.host) {
+        const proto = request.headers['x-forwarded-proto']?.split(',')[0]?.trim() || 'https'
+        origin = proto + '://' + request.headers.host
+      } else if (request.headers.host !== new URL(origin).host) {
+        throw error(403, '请使用启动时显示的本机地址')
+      }
       const url = new URL(request.url, origin)
       let pathname = url.pathname
       const searchParams = url.searchParams
@@ -123,11 +141,37 @@ export function createTeamProofServer({ dataFile, payment = null, inspect = insp
       const cookie = request.headers.cookie?.match(/(?:^|;\s*)teamproof-owner=([\w-]+)/)?.[1]
       const ownerStore = registry.owner(cookie)
 
+      if (pathname === '/api/alipay/notify' && method === 'POST' && alipay) {
+        let length = 0
+        const chunks = []
+        for await (const chunk of request) {
+          length += chunk.length
+          if (length > 16384) throw error(413, '通知内容过长')
+          chunks.push(chunk)
+        }
+        const params = Object.fromEntries(new URLSearchParams(Buffer.concat(chunks).toString('utf8')))
+        if (alipay.hasPublicKey && !alipay.verifyNotify(params)) {
+          return response.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' }).end('failure')
+        }
+        if (['TRADE_SUCCESS', 'TRADE_FINISHED'].includes(params.trade_status) && params.out_trade_no) {
+          const primaryState = registry.primary.read()
+          if (primaryState.payment.outTradeNo === params.out_trade_no) {
+            registry.primary.update(draft => {
+              draft.payment.pending = false
+              draft.payment.unlocked = true
+              if (params.trade_no) draft.payment.tradeNo = params.trade_no
+            })
+          }
+        }
+        return response.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' }).end('success')
+      }
+
       const entry = pathname.match(/^\/organizer\/([\w-]+)$/)
       if (method === 'GET' && entry && registry.owner(entry[1])) {
+        const secure = origin.startsWith('https://') ? '; Secure' : ''
         response.writeHead(303, {
           Location: '/',
-          'Set-Cookie': 'teamproof-owner=' + entry[1] + '; Path=/; HttpOnly; SameSite=Strict'
+          'Set-Cookie': 'teamproof-owner=' + entry[1] + '; Path=/; HttpOnly; SameSite=Lax' + secure
         }).end()
         return
       }
@@ -137,8 +181,9 @@ export function createTeamProofServer({ dataFile, payment = null, inspect = insp
       }
       if (pathname === '/api/studio/candidates') return await studioCandidates(request, response)
       if (pathname === '/api/studio/context' && method === 'GET') {
-        const namespace = ownerStore === registry.primary ? '' : (ownerStore?.read().organization.id ?? 'guest') + '.'
-        const project = ownerStore?.read().project
+        const activeStore = ownerStore ?? (publicHost ? registry.primary : null)
+        const namespace = activeStore === registry.primary ? '' : (activeStore?.read().organization.id ?? 'guest') + '.'
+        const project = activeStore?.read().project
         return json(response, { namespace, ...(project && {
           projectId: project.id, revision: project.revision, published: project.publishedProof ?? null
         }) })
@@ -148,7 +193,12 @@ export function createTeamProofServer({ dataFile, payment = null, inspect = insp
       const asset = assets.get(memberPage ? '/' : pathname)
       if (method === 'GET' && asset) {
         const contents = await readFile(new URL(asset[0], import.meta.url))
-        response.writeHead(200, { 'Content-Type': asset[1] + '; charset=utf-8' }).end(contents)
+        const headers = { 'Content-Type': asset[1] + '; charset=utf-8' }
+        if (publicHost && pathname === '/' && !ownerStore) {
+          const secure = origin.startsWith('https://') ? '; Secure' : ''
+          headers['Set-Cookie'] = 'teamproof-owner=' + registry.primary.read().ownerToken + '; Path=/; HttpOnly; SameSite=Lax' + secure
+        }
+        response.writeHead(200, headers).end(contents)
         return
       }
 
@@ -200,7 +250,7 @@ export function createTeamProofServer({ dataFile, payment = null, inspect = insp
       }
 
       if (method === 'GET' && pathname === '/api/project') {
-        return json(response, { ...projectView(state), mode })
+        return json(response, { ...projectView(state, price), mode })
       }
       if (method === 'GET' && pathname === '/api/history') {
         return json(response, state.history ?? [])
@@ -271,6 +321,14 @@ export function createTeamProofServer({ dataFile, payment = null, inspect = insp
         } finally { checking.delete(store) }
       }
       if (pathname === '/api/unlock') {
+        if (alipay) {
+          try {
+            if (!unlockers.has(store)) unlockers.set(store, alipayUnlock(store, alipay, () => origin))
+            return json(response, await unlockers.get(store)())
+          } catch (cause) {
+            throw error(502, cause.message)
+          }
+        }
         if (payment) {
           try {
             if (!unlockers.has(store)) unlockers.set(store, sandboxUnlock(store, payment))
@@ -350,7 +408,7 @@ export function createTeamProofServer({ dataFile, payment = null, inspect = insp
           draft.history ??= []
           draft.history.push({ revision: project.revision, at: new Date().toISOString(), ...change })
         }
-        return projectView(draft)
+        return projectView(draft, price)
       })
       return json(response, pathname === '/api/freeze' ? result : { ...result, mode })
     } catch (cause) {
@@ -367,15 +425,63 @@ export function createTeamProofServer({ dataFile, payment = null, inspect = insp
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  const key = process.env.TEAMPROOF_WATCHA_SANDBOX_KEY
-  const entitlementId = process.env.TEAMPROOF_WATCHA_SANDBOX_ENTITLEMENT_ID
-  if (Boolean(key) !== Boolean(entitlementId)) throw new Error('爱猹收沙箱需要同时配置服务端 Key 与权益 ID')
-  const payment = key ? createSandboxPayment({ key, entitlementId }) : null
-  const file = payment ? 'sandbox.json' : 'simulation.json'
+  const isCloud = Boolean(
+    process.env.RAILWAY_ENVIRONMENT ||
+    process.env.RAILWAY_PUBLIC_DOMAIN ||
+    process.env.HOST === '0.0.0.0' ||
+    process.env.TEAMPROOF_PUBLIC_MODE === '1'
+  )
+  const bindHost = process.env.HOST || (isCloud ? '0.0.0.0' : '127.0.0.1')
+
+  const alipayAppId = process.env.ALIPAY_APP_ID || process.env.TEAMPROOF_ALIPAY_APP_ID
+  const alipayPrivateKey = process.env.ALIPAY_PRIVATE_KEY || process.env.TEAMPROOF_ALIPAY_PRIVATE_KEY
+  if (Boolean(alipayAppId) !== Boolean(alipayPrivateKey)) {
+    throw new Error('支付宝直连需要同时配置 ALIPAY_APP_ID 与 ALIPAY_PRIVATE_KEY')
+  }
+  const alipay = alipayAppId ? createAlipayPayment({
+    appId: alipayAppId,
+    privateKey: alipayPrivateKey,
+    publicKey: process.env.ALIPAY_PUBLIC_KEY || process.env.TEAMPROOF_ALIPAY_PUBLIC_KEY || '',
+    gateway: process.env.ALIPAY_GATEWAY || 'https://openapi.alipay.com/gateway.do',
+    amount: process.env.TEAMPROOF_PRICE || '19.90'
+  }) : null
+
+  const liveWatchaKey = process.env.TEAMPROOF_WATCHA_KEY
+  const liveWatchaEnt = process.env.TEAMPROOF_WATCHA_ENTITLEMENT_ID
+  if (Boolean(liveWatchaKey) !== Boolean(liveWatchaEnt)) {
+    throw new Error('爱猹收正式环境需要同时配置 TEAMPROOF_WATCHA_KEY 与 TEAMPROOF_WATCHA_ENTITLEMENT_ID')
+  }
+
+  const sandboxKey = process.env.TEAMPROOF_WATCHA_SANDBOX_KEY
+  const sandboxEnt = process.env.TEAMPROOF_WATCHA_SANDBOX_ENTITLEMENT_ID
+  if (Boolean(sandboxKey) !== Boolean(sandboxEnt)) {
+    throw new Error('爱猹收沙箱需要同时配置服务端 Key 与权益 ID')
+  }
+
+  const payment = !alipay && (liveWatchaKey || sandboxKey)
+    ? createSandboxPayment({ key: liveWatchaKey || sandboxKey, entitlementId: liveWatchaEnt || sandboxEnt })
+    : null
+  const paymentMode = alipay ? 'live' : (liveWatchaKey ? 'live' : (sandboxKey ? 'sandbox' : 'simulation'))
+  const file = paymentMode === 'live' ? 'live.json' : (payment ? 'sandbox.json' : 'simulation.json')
   const dataFile = resolve(process.env.TEAMPROOF_DATA_DIR || '.teamproof', file)
-  const { server, organizerPath } = createTeamProofServer({ dataFile, payment })
-  server.listen(Number(process.env.PORT ?? 3000), '127.0.0.1', () => {
-    console.log('队样组织者入口 http://127.0.0.1:' + server.address().port + organizerPath)
-    console.log(payment ? '支付模式：爱猹收沙箱' : '支付模式：本地模拟，无真实扣款')
+
+  const { server, organizerPath } = createTeamProofServer({
+    dataFile,
+    payment,
+    paymentMode,
+    alipay,
+    publicHost: isCloud
+  })
+  server.listen(Number(process.env.PORT ?? 3000), bindHost, () => {
+    const port = server.address().port
+    const publicOrigin = process.env.RAILWAY_PUBLIC_DOMAIN
+      ? 'https://' + process.env.RAILWAY_PUBLIC_DOMAIN
+      : 'http://' + (isCloud ? 'localhost' : '127.0.0.1') + ':' + port
+    console.log('队样组织者入口 ' + (isCloud ? publicOrigin : 'http://127.0.0.1:' + port) + organizerPath)
+    console.log(
+      paymentMode === 'live'
+        ? '支付模式：支付宝 AI 付正式收款'
+        : (paymentMode === 'sandbox' ? '支付模式：爱猹收沙箱' : '支付模式：本地模拟，无真实扣款')
+    )
   })
 }

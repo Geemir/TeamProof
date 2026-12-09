@@ -636,11 +636,13 @@ function renderWorkspaceContent(slot, project) {
   list.append(...project.members.map((member, index) => memberCard(project, member, index, refresh)))
 
   const checkout = element('section', '', { className: 'checkout', id: 'delivery' })
-  const mode = project.mode === 'simulation' ? '本地模拟模式（不扣款）' : '爱猹收沙箱模式（不扣款）'
+  const modeLabel = project.mode === 'live'
+    ? '支付宝 AI 付正式收款'
+    : (project.mode === 'sandbox' ? '爱猹收沙箱模式（不扣款）' : '本地模拟模式（不扣款）')
   checkout.append(
     element('p', '付款与同版交付', { className: 'eyebrow' }),
     element('h2', '确认与交付'),
-    element('p', mode + ' — ¥19.90 / 项目（试点价）', { className: 'summary-meta' })
+    element('p', modeLabel + ' — ¥' + (project.price || '19.90') + ' / 项目（试点价）', { className: 'summary-meta' })
   )
 
   if (project.hasPublishedProof) {
@@ -699,14 +701,26 @@ function renderWorkspaceContent(slot, project) {
   if (!project.unlocked) {
     const purchase = element('p')
     const unlockBar = element('div', '', { className: 'actions' })
-    unlockBar.append(button(project.mode === 'simulation' ? '模拟付款并解锁本单' : '获取购买入口 / 核查权益', async () => {
+    const btnLabel = project.mode === 'live'
+      ? '前往 AI 付付款 / 核查解锁'
+      : (project.mode === 'sandbox' ? '获取购买入口 / 核查权益' : '模拟付款并解锁本单')
+    unlockBar.append(button(btnLabel, async () => {
       const result = await request(projectPath(project, 'unlock'), {})
       if (result.unlocked) {
         refresh(await request(projectPath(project, 'project')))
         message('本单已解锁，可以发出成员确认链接')
       } else if (result.purchaseUrl) {
-        purchase.replaceChildren(link('打开沙箱购买页', result.purchaseUrl))
-        message('完成沙箱购买后，回到这里重新核查权益')
+        const payLink = link(
+          project.mode === 'live' ? '立即打开 AI 付收银台付款' : '打开沙箱购买页',
+          result.purchaseUrl,
+          true,
+          'btn'
+        )
+        purchase.replaceChildren(
+          payLink,
+          element('span', ' 完成支付后回到本页，再次点击上方按钮即可自动核查并解锁', { className: 'muted' })
+        )
+        message(project.mode === 'live' ? '请打开 AI 付收银台完成支付，完成后回来核查解锁' : '完成沙箱购买后，回到这里重新核查权益')
       } else {
         purchase.replaceChildren()
         message('当前没有可用额度或购买入口，请稍后重试')
@@ -715,6 +729,9 @@ function renderWorkspaceContent(slot, project) {
     checkout.append(unlockBar, purchase)
   } else {
     checkout.append(element('p', '✓ 本单已解锁，成员专属确认链接已生成', { className: 'good' }))
+    if (project.tradeNo) {
+      checkout.append(element('p', '支付宝交易号：' + project.tradeNo, { className: 'diff-note' }))
+    }
     if (project.exportVersion) {
       const path = projectPath(project, 'export/' + project.exportVersion + '/')
       const wrap = element('div', '', { className: 'checkout-downloads' })
@@ -1084,7 +1101,17 @@ try {
   if (memberPath) {
     renderMember(await request(memberPath))
   } else {
-    renderLandingPage(await request('/api/project'))
+    let project = await request('/api/project')
+    if (new URLSearchParams(location.search).get('paid') === '1' && !project.unlocked) {
+      try {
+        const res = await request(projectPath(project, 'unlock'), {})
+        if (res.unlocked) {
+          project = await request('/api/project')
+          message('支付成功，本单已解锁')
+        }
+      } catch {}
+    }
+    renderLandingPage(project)
   }
 } catch (error) {
   if (memberPath) {
