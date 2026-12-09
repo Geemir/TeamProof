@@ -1,4 +1,8 @@
 const watchaBase = 'https://pay.watcha.cn'
+const insufficientQuota = Symbol('insufficient_quota')
+
+const validQuota = entitlement => entitlement?.type === 'quota' &&
+  Number.isInteger(entitlement.remaining) && entitlement.remaining >= 0
 
 export function watchaPurchaseUrl(value) {
   if (typeof value !== 'string') return null
@@ -26,7 +30,9 @@ export function createSandboxPayment({ key, entitlementId, fetcher = fetch }) {
       })
       const payload = await response.json()
       if (response.ok) return payload
-      if (response.status === 409 && payload?.error?.code === 'insufficient_quota') return null
+      if (operation === 'consume' && response.status === 409 && payload?.error?.code === 'insufficient_quota') {
+        return insufficientQuota
+      }
     } catch {
       throw new Error('爱猹收请求暂时无法确认，请稍后重试')
     }
@@ -36,13 +42,15 @@ export function createSandboxPayment({ key, entitlementId, fetcher = fetch }) {
   return {
     async access(userId) {
       const result = await call('access', { user_id: userId })
-      if (!result || result.entitlement?.type !== 'quota' ||
+      if (!result || !validQuota(result.entitlement) ||
         !['granted', 'purchase_required', 'unavailable'].includes(result.access) ||
-        !Number.isInteger(result.entitlement.remaining) || result.entitlement.remaining < 0 ||
         (result.access === 'unavailable' && result.reason?.code !== 'purchasing_suspended')) {
         throw new Error('沙箱未返回可核验的额度，请检查商品类型')
       }
-      return { remaining: result.entitlement.remaining, purchaseUrl: watchaPurchaseUrl(result.purchase?.url) }
+      return {
+        remaining: result.entitlement.remaining,
+        purchaseUrl: result.access === 'unavailable' ? null : watchaPurchaseUrl(result.purchase?.url)
+      }
     },
     async consume(userId, projectId) {
       const result = await call('consume', {
@@ -50,8 +58,10 @@ export function createSandboxPayment({ key, entitlementId, fetcher = fetch }) {
         amount: 1,
         idempotency_key: 'teamproof:' + userId + ':' + projectId
       })
-      if (result === null) return false
-      if (result.consumed !== 1) throw new Error('暂时无法确认核销结果，请用原订单重试')
+      if (result === insufficientQuota) return false
+      if (result?.consumed !== 1 || !validQuota(result.entitlement)) {
+        throw new Error('暂时无法确认核销结果，请用原订单重试')
+      }
       return true
     }
   }
@@ -73,7 +83,9 @@ export function sandboxUnlock(store, payment) {
       draft.payment.pending = false
       draft.payment.unlocked = consumed
     })
-    return { unlocked: consumed }
+    if (consumed) return { unlocked: true }
+    const { purchaseUrl } = await payment.access(state.ownerId)
+    return { unlocked: false, purchaseUrl }
   }
 
   return () => {

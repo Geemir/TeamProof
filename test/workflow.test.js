@@ -158,6 +158,54 @@ test('沙箱请求使用服务端同一身份和核销键，断线后并发重�
   }
 })
 
+test('沙箱核销余额不足时保留草稿并重查购买入口，未知核销结果保留待恢复状态', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'teamproof-payment-'))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const store = openProjectStore(join(directory, 'sandbox.json'))
+  const keys = []
+  let remaining = 1
+  let consumeReply = 'insufficient'
+  const payment = createSandboxPayment({
+    key: 'mock-key',
+    entitlementId: 'ent_mock',
+    fetcher: async (url, options) => {
+      const body = JSON.parse(options.body)
+      assert.equal(body.user_id, store.read().ownerId)
+      if (url.endsWith('/access')) {
+        return Response.json({
+          access: remaining ? 'granted' : 'purchase_required',
+          entitlement: { type: 'quota', remaining },
+          purchase: { url: 'https://pay.watcha.cn/checkout/retry' }
+        })
+      }
+      keys.push(body.idempotency_key)
+      if (consumeReply === 'insufficient') {
+        // An unused unit was refunded after access returned its balance snapshot.
+        remaining = 0
+        return Response.json({ error: { code: 'insufficient_quota' } }, { status: 409 })
+      }
+      if (consumeReply === 'unknown') return Response.json(null)
+      return Response.json({ consumed: 1, entitlement: { type: 'quota', remaining: 0 } })
+    }
+  })
+  const unlock = sandboxUnlock(store, payment)
+  const project = structuredClone(store.read().project)
+
+  assert.deepEqual(await unlock(), { unlocked: false, purchaseUrl: 'https://pay.watcha.cn/checkout/retry' })
+  assert.deepEqual(store.read().payment, { pending: false, unlocked: false })
+  assert.deepEqual(store.read().project, project)
+
+  remaining = 1
+  consumeReply = 'unknown'
+  await assert.rejects(unlock(), /原订单重试/)
+  assert.deepEqual(store.read().payment, { pending: true, unlocked: false })
+
+  consumeReply = 'success'
+  assert.deepEqual(await unlock(), { unlocked: true })
+  assert.equal(keys.length, 3)
+  assert.equal(new Set(keys).size, 1)
+})
+
 test('供应商按新版清单定位混入的旧版名单', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'teamproof-supplier-'))
   t.after(() => rmSync(directory, { recursive: true, force: true }))
