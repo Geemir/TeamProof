@@ -6,11 +6,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { createTeamProofServer } from '../server.js'
+import { provisionOrganization } from '../src/organizations.js'
 import { openProjectStore } from '../src/store.js'
 import { createSandboxPayment, sandboxUnlock } from '../src/payment.js'
 
-async function start(dataFile) {
-  const { handleRequest, organizerPath } = createTeamProofServer({ dataFile })
+async function start(dataFile, payment) {
+  const { handleRequest, organizerPath } = createTeamProofServer({ dataFile, payment })
   const origin = 'http://127.0.0.1:3000'
   async function send(path, { method, headers, body }) {
     const request = Readable.from(body ? [Buffer.from(body)] : [])
@@ -32,17 +33,19 @@ async function start(dataFile) {
     await handleRequest(request, response, origin)
     return new Response(output, { status: code, headers: responseHeaders })
   }
-  const signedIn = await send(organizerPath, { method: 'GET' })
-  const cookie = signedIn.headers.get('set-cookie').split(';')[0]
-  const request = (path, body, owner = true) => send(path, {
-    method: body ? 'POST' : 'GET',
-    headers: {
-      ...(owner ? { cookie } : {}),
-      ...(body ? { 'content-type': 'application/json', origin } : {})
-    },
-    body: body ? JSON.stringify(body) : undefined
-  })
-  return { request }
+  async function signIn(path = organizerPath) {
+    const signedIn = await send(path, { method: 'GET' })
+    const cookie = signedIn.headers.get('set-cookie').split(';')[0]
+    return (path, body, owner = true) => send(path, {
+      method: body ? 'POST' : 'GET',
+      headers: {
+        ...(owner ? { cookie } : {}),
+        ...(body ? { 'content-type': 'application/json', origin } : {})
+      },
+      body: body ? JSON.stringify(body) : undefined
+    })
+  }
+  return { request: await signIn(), signIn }
 }
 
 test('本地订单在重启后恢复，成员隔离，旧版拒绝，导出保持冻结版本', async () => {
@@ -204,6 +207,61 @@ test('沙箱核销余额不足时保留草稿并重查购买入口，未知核�
   assert.deepEqual(await unlock(), { unlocked: true })
   assert.equal(keys.length, 3)
   assert.equal(new Set(keys).size, 1)
+})
+
+test('沙箱组织入口隔离购买和成员解锁，重启后未解锁的组织仍可继续购买', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'teamproof-payment-orgs-'))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const dataFile = join(directory, 'sandbox.json')
+  const ownerA = openProjectStore(dataFile).read().ownerId
+  const { organizerPath: orgB } = provisionOrganization(dataFile, '北岸社', 'nickname,number,size\nBEI,07,M')
+  const balances = new Map([[ownerA, 1]])
+  const consumedBy = []
+  const payment = createSandboxPayment({
+    key: 'mock-key',
+    entitlementId: 'ent_mock',
+    fetcher: async (url, options) => {
+      const { user_id: userId } = JSON.parse(options.body)
+      const remaining = balances.get(userId) ?? 0
+      if (url.endsWith('/access')) {
+        return Response.json({
+          access: remaining ? 'granted' : 'purchase_required',
+          entitlement: { type: 'quota', remaining },
+          purchase: { url: 'https://pay.watcha.cn/checkout/demo' }
+        })
+      }
+      assert.equal(remaining, 1)
+      balances.set(userId, 0)
+      consumedBy.push(userId)
+      return Response.json({ consumed: 1, entitlement: { type: 'quota', remaining: 0 } })
+    }
+  })
+  let app = await start(dataFile, payment)
+  let requestB = await app.signIn(orgB)
+  const projectB = await (await requestB('/api/project')).json()
+  assert.equal(projectB.mode, 'sandbox')
+
+  const unlockB = '/api/projects/' + projectB.id + '/unlock'
+  const wrongProject = await app.request(unlockB, {})
+  assert.equal(wrongProject.status, 403)
+  const [purchaseB, unlockA] = await Promise.all([
+    requestB(unlockB, { user_id: ownerA }),
+    app.request('/api/unlock', {})
+  ])
+  assert.deepEqual(await purchaseB.json(), { unlocked: false, purchaseUrl: 'https://pay.watcha.cn/checkout/demo' })
+  assert.deepEqual(await unlockA.json(), { unlocked: true })
+
+  app = await start(dataFile, payment)
+  requestB = await app.signIn(orgB)
+  const restoredB = await (await requestB('/api/project')).json()
+  assert.equal(restoredB.id, projectB.id)
+  assert.equal(restoredB.unlocked, false)
+  assert.equal(restoredB.members[0].link, null)
+  assert.deepEqual(await (await requestB(unlockB, {})).json(), {
+    unlocked: false, purchaseUrl: 'https://pay.watcha.cn/checkout/demo'
+  })
+  assert.equal((await (await app.request('/api/project')).json()).unlocked, true)
+  assert.deepEqual(consumedBy, [ownerA])
 })
 
 test('供应商按新版清单定位混入的旧版名单', async t => {
