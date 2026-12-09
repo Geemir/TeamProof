@@ -21,3 +21,5 @@ form p:not(:empty){margin:7px 0;font-size:.83rem}form button{margin-top:8px}.err
 .proof-views{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:12px}
 .proof-views figure{margin:0;padding:8px;background:#f2f5f3;border-radius:8px}.proof-views figcaption{font-weight:650}.proof-views svg{display:block;width:100%}
 @media(max-width:860px){.roster{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:600px){.roster{grid-template-columns:1fr}main{padding:15px 14px 36px}}
+
+.hero > button{margin-top:18px}

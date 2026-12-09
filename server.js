@@ -93,6 +93,7 @@ function projectView(state) {
     revision: project.revision, designVersion: project.designVersion, color: project.color,
     unlocked: state.payment.unlocked,
     paymentPending: !state.payment.unlocked && Boolean(state.payment.pending),
+    demo: project.id === 'TP-DEMO-01' || Boolean(project.demo),
     hasPublishedProof: !!project.publishedProof,
     exportVersion: snapshot && !snapshot.kind ? version : null,
     ...(project.publishedProof && {
@@ -106,14 +107,20 @@ function projectView(state) {
 
 export function createTeamProofServer({
   dataFile, payment = null, mode = payment ? 'sandbox' : 'simulation',
-  inspect = inspectInEdge, renderSupplier, publicOrigin
+  inspect = inspectInEdge, renderSupplier, publicOrigin, demoEnabled = false
 }) {
+  if (demoEnabled && mode !== 'simulation') throw Error('三人试单入口只支持模拟环境')
   const hostedOrigin = parsePublicOrigin(publicOrigin)
   const supplierFile = supplierPackages(dataFile, renderSupplier)
   const registry = organizationStores(dataFile)
   const unlockers = new WeakMap()
   const checking = new WeakMap()
   if (Boolean(payment) !== ['sandbox', 'live'].includes(mode)) throw Error('支付模式与服务端配置不一致')
+
+  function ownerCookie(store) {
+    return 'teamproof-owner=' + store.read().ownerToken + '; Path=/; HttpOnly; SameSite=Strict' +
+      (hostedOrigin ? '; Secure' : '')
+  }
 
   async function handleRequest(request, response, localOrigin) {
     const origin = hostedOrigin ?? localOrigin
@@ -131,13 +138,25 @@ export function createTeamProofServer({
       const ownerStore = registry.owner(cookie)
 
       const entry = pathname.match(/^\/organizer\/([\w-]+)$/)
-      if (method === 'GET' && entry && registry.owner(entry[1])) {
-        response.writeHead(303, {
-          Location: '/',
-          'Set-Cookie': 'teamproof-owner=' + entry[1] + '; Path=/; HttpOnly; SameSite=Strict' +
-            (hostedOrigin ? '; Secure' : '')
-        }).end()
+      const entryStore = method === 'GET' && entry && registry.owner(entry[1])
+      if (entryStore) {
+        response.writeHead(303, { Location: '/', 'Set-Cookie': ownerCookie(entryStore) }).end()
         return
+      }
+
+      if (pathname === '/api/demo') {
+        if (method === 'GET') return json(response, { available: demoEnabled })
+        if (!demoEnabled) throw error(404, '当前站点未开放三人试单')
+        if (method !== 'POST') throw error(405, '请使用 POST')
+        if (request.headers.origin !== origin) throw error(403, '请从当前页面开启试单')
+        await jsonBody(request, origin)
+        if (ownerStore && !ownerStore.read().project.demo) {
+          throw error(409, '当前已有组织者项目，请用无痕窗口打开试单')
+        }
+        const demo = ownerStore || registry.createDemo()
+        if (!demo) throw error(503, '本轮试单名额已满')
+        response.setHeader('Set-Cookie', ownerCookie(demo))
+        return json(response, { ...projectView(demo.read()), mode })
       }
 
       if (pathname === '/canvas-check' && method === 'GET') {
@@ -377,12 +396,14 @@ export function createTeamProofServer({
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const { mode, filename, credentials } = paymentSettings(process.env)
   const payment = credentials ? createWatchaPayment(credentials) : null
-  const dataFile = resolve(process.env.TEAMPROOF_DATA_DIR || '.teamproof', filename)
+  const demoEnabled = process.env.TEAMPROOF_REVIEW_DEMO === '1'
+  const dataFile = resolve(process.env.TEAMPROOF_DATA_DIR || '.teamproof', demoEnabled ? 'review-demo.json' : filename)
   const publicOrigin = parsePublicOrigin(process.env.TEAMPROOF_PUBLIC_ORIGIN)
-  const { server, organizerPath } = createTeamProofServer({ dataFile, payment, mode, publicOrigin })
+  const { server, organizerPath } = createTeamProofServer({ dataFile, payment, mode, publicOrigin, demoEnabled })
   server.listen(Number(process.env.PORT ?? 3000), '127.0.0.1', () => {
-    console.log(publicOrigin ? '队样站点 ' + publicOrigin :
-      '队样组织者入口 http://127.0.0.1:' + server.address().port + organizerPath)
+    const localOrigin = 'http://127.0.0.1:' + server.address().port
+    console.log(publicOrigin || demoEnabled ? '队样站点 ' + (publicOrigin ?? localOrigin) :
+      '队样组织者入口 ' + localOrigin + organizerPath)
     console.log('支付模式：' + {
       simulation: '本地模拟，无真实扣款', sandbox: '爱猹收沙箱', live: '爱猹收正式收款'
     }[mode])

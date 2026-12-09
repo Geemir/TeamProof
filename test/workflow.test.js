@@ -27,8 +27,8 @@ test('模拟、沙箱和正式服务使用各自的订单文件，缺项或混�
   }), /不同服务实例/)
 })
 
-async function start(dataFile, payment, publicOrigin) {
-  const { handleRequest, organizerPath } = createTeamProofServer({ dataFile, payment, publicOrigin })
+async function start(dataFile, payment, publicOrigin, demoEnabled) {
+  const { handleRequest, organizerPath } = createTeamProofServer({ dataFile, payment, publicOrigin, demoEnabled })
   const localOrigin = 'http://127.0.0.1:3000'
   const origin = publicOrigin ?? localOrigin
   async function send(path, { method, headers, body }) {
@@ -97,6 +97,43 @@ test('HTTPS 反代使用指定域名、HTTPS 会话和同源改稿，成员链�
   assert.equal(memberPage.status, 200)
   const proof = await app.request('/api' + members[0].link, undefined, false)
   assert.equal((await proof.json()).member.nickname, 'LIN')
+})
+
+test('网页三人试单按会话隔离，刷新复用项目，未开放时拒绝创建', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'teamproof-review-demo-'))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const file = join(directory, 'review-demo.json')
+  const origin = 'https://review.example'
+  const app = await start(file, null, origin, true)
+  const begin = (cookie, browserOrigin = origin, send = app.send) => send('/api/demo', {
+    method: 'POST', body: '{}',
+    headers: { origin: browserOrigin, 'content-type': 'application/json', ...(cookie && { cookie }) }
+  })
+  assert.equal((await begin(null, 'https://other.example')).status, 403)
+  assert.deepEqual(await (await app.send('/api/demo', { method: 'GET' })).json(), { available: true })
+
+  const first = await begin()
+  const second = await begin()
+  const teamA = await first.json()
+  const teamB = await second.json()
+  assert.equal(teamA.demo, true)
+  assert.deepEqual(teamA.members.map(m => m.number), ['07', '12', '21'])
+  assert.notEqual(teamA.id, teamB.id)
+  const cookieA = first.headers.get('set-cookie').split(';')[0]
+  assert.equal((await (await begin(cookieA)).json()).id, teamA.id)
+  const otherProject = await app.send('/api/projects/' + teamB.id + '/project', {
+    method: 'GET', headers: { cookie: cookieA }
+  })
+  assert.equal(otherProject.status, 403)
+
+  const restarted = await start(file, null, origin, true)
+  assert.equal((await (await begin(cookieA, origin, restarted.send)).json()).id, teamA.id)
+  for (let i = 2; i < 40; i++) assert.equal((await begin(null, origin, restarted.send)).status, 200)
+  assert.equal((await begin(null, origin, restarted.send)).status, 503)
+  assert.equal((await begin(cookieA, origin, restarted.send)).status, 200)
+  const disabled = await start(join(directory, 'simulation.json'), null, origin)
+  assert.equal((await begin(null, origin, disabled.send)).status, 404)
+  assert.throws(() => createTeamProofServer({ dataFile: file, payment: {}, demoEnabled: true }), /模拟环境/)
 })
 
 test('本地订单在重启后恢复，成员隔离，旧版拒绝，导出保持冻结版本', async () => {

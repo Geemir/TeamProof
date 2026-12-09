@@ -25,7 +25,7 @@ async function request(path, body) {
     body: JSON.stringify(body)
   })
   const result = await response.json()
-  if (!response.ok) throw new Error(result.error || '请稍后重试')
+  if (!response.ok) throw Object.assign(new Error(result.error || '请稍后重试'), { status: response.status })
   return result
 }
 
@@ -205,11 +205,13 @@ function paymentPanel(project) {
 }
 
 function renderOrganizer(project) {
-  const header = hero()
+  const header = project.demo && !project.unlocked
+    ? hero('试着把 KAI 的 12 改成 7，看看哪两件需要修正。改回 12 后，可模拟解锁并发出确认链接。')
+    : hero()
   const team = element('section', '', { className: 'summary' })
   const ready = project.members.filter(member => member.ready).length
   const conflicts = project.members.filter(member => member.issues.length).length
-  team.append(element('h2', project.name), element('p', project.id + ' · ' + project.garment + (project.id === 'TP-DEMO-01' ? ' · 虚构演示' : '')),
+  team.append(element('h2', project.name), element('p', project.id + ' · ' + project.garment + (project.demo ? ' · 虚构演示' : '')),
     element('p', (project.hasPublishedProof ? '已确认 ' : '可交付 ') + ready + ' / ' + project.members.length + ' 件' + (conflicts ? ' · ' + conflicts + ' 件名单需修正' : '')))
 
   const design = select([['indigo', '靛蓝'], ['gray', '石灰']], project.color)
@@ -362,6 +364,19 @@ try {
   if (memberPath) renderMember(await request(memberPath))
   else renderOrganizer(await request('/api/project'))
 } catch (error) {
-  app.replaceChildren(memberPath ? element('h1', '团服确认链接') : hero())
-  message(error.message)
+  const panel = memberPath ? element('h1', '团服确认链接') : hero()
+  app.replaceChildren(panel)
+  if (!memberPath && error.status === 401) {
+    const demo = await request('/api/demo').catch(() => null)
+    if (demo?.available) {
+      panel.append(
+        element('p', '使用虚构的三人名单体验重号检查、模拟解锁和逐件确认。'),
+        button('用三人示例试跑', async () => renderOrganizer(await request('/api/demo', {})))
+      )
+    } else {
+      message(error.message)
+    }
+  } else {
+    message(error.message)
+  }
 }

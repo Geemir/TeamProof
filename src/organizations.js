@@ -43,14 +43,25 @@ export function organizationStores(dataFile) {
   const owners = new Map(),
     members = new Map()
   const tokenKey = (token) => createHash('sha256').update(token).digest('hex')
-  for (const store of stores) {
+  function register(store) {
     const state = store.read()
     owners.set(tokenKey(state.ownerToken), store)
     for (const [id, token] of Object.entries(state.memberTokens))
       members.set(tokenKey(token), { store, id })
   }
+  for (const store of stores) register(store)
+
+  let demoCount = stores.filter(store => store.read().project.demo).length
   return {
     primary,
+    createDemo() {
+      if (demoCount >= 40) return null
+      const project = { ...sampleProject(), id: 'TP-' + randomUUID(), demo: true }
+      const store = openProjectStore(join(directory, project.id + '.json'), project)
+      register(store)
+      demoCount++
+      return store
+    },
     owner: (token) => token && owners.get(tokenKey(token)),
     member: (token) => members.get(tokenKey(token)),
   }
