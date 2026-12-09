@@ -90,6 +90,50 @@ export const manualLayouts = [
   { name: '弧排', dx: -12, dy: 0, bend: 18 },
 ]
 
+export function openStudioDraft({ published, revision }, saved) {
+  if (saved && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(saved.orderId)) {
+    return {
+      orderId: saved.orderId,
+      project: readProject(saved.project),
+      bindings: saved.bindings,
+      baseRevision: Number.isSafeInteger(saved.baseRevision) && saved.baseRevision > 0 ? saved.baseRevision : null
+    }
+  }
+  return { orderId: crypto.randomUUID(), project: published?.design ?? template(),
+    bindings: published?.bindings, baseRevision: revision ?? null }
+}
+
+// Only the drawing and its print bindings belong in a shared proof.
+export function publication(design, bindings) {
+  readProject(design)
+  const back = design.views.back.filter(layer => layer.kind === 'text')
+  const { nickname, number } = bindings ?? {}
+  if (nickname === number || ![nickname, number].every(id => back.some(layer => layer.id === id))) {
+    throw Error('请将背印昵称和号码分别绑定到两个不同的背面文字图层')
+  }
+  const common = ['id', 'name', 'kind', 'color', 'x', 'y', 'size', 'angle']
+  const fields = { text: ['text', 'font', 'track'], mark: ['mark'], image: ['src', 'ratio'] }
+  const drawing = { version: design.version, colorway: design.colorway, views: {} }
+  for (const side of views) {
+    drawing.views[side] = design.views[side].map(layer => {
+      const clean = Object.fromEntries([...common, ...fields[layer.kind]].map(key => [key, layer[key]]))
+      if (layer.kind === 'text') Object.assign(clean, { bold: !!layer.bold, italic: !!layer.italic })
+      return clean
+    })
+  }
+  return { design: drawing, bindings: { nickname, number } }
+}
+
+export function personalized(project, row, bindings) {
+  if (!row) return project
+  const back = project.views.back.map(layer => {
+    if (layer.id === bindings.nickname) return { ...layer, name: '背印昵称', text: row.printedNickname }
+    if (layer.id === bindings.number) return { ...layer, name: '背印号码', text: row.printedNumber }
+    return layer
+  })
+  return { ...project, views: { ...project.views, back } }
+}
+
 export function validLayout(l) {
   return (
     l &&

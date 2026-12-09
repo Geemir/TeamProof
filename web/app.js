@@ -1,6 +1,6 @@
 import { badgeLabels, fieldLabels, planChange } from '/src/changes.js'
 import { sizes } from '/src/proof.js'
-import { markArt } from '/studio-render.js'
+import { markArt, picture } from '/studio-render.js'
 
 const app = document.querySelector('#app')
 const notice = document.querySelector('#notice')
@@ -61,6 +61,7 @@ const projectPath = (project,path) => '/api/projects/' + encodeURIComponent(proj
 
 function formatChanges(changes) {
   const label = (field,value) => {
+    if (field === 'proof' && value === undefined) return '原背印稿'
     if (field === 'badge') return badgeLabels[value]
     if (field === 'color') return value === 'gray' ? '石灰' : '靛蓝'
     return value || '空'
@@ -159,7 +160,8 @@ function memberCard(project, member, index) {
     }))
     info.append(actions)
   }
-  card.append(garment(member, project.color, project.badge), info)
+  if (!project.hasPublishedProof) card.append(garment(member, project.color, project.badge))
+  card.append(info)
   return card
 }
 
@@ -169,7 +171,7 @@ function renderOrganizer(project) {
   const ready = project.members.filter(member => member.ready).length
   const conflicts = project.members.filter(member => member.issues.length).length
   team.append(element('h2', project.name), element('p', project.id + ' · ' + project.garment + (project.id === 'TP-DEMO-01' ? ' · 虚构演示' : '')),
-    element('p', '可交付 ' + ready + ' / ' + project.members.length + ' 件' + (conflicts ? ' · ' + conflicts + ' 件名单需修正' : '')))
+    element('p', (project.hasPublishedProof ? '已确认 ' : '可交付 ') + ready + ' / ' + project.members.length + ' 件' + (conflicts ? ' · ' + conflicts + ' 件名单需修正' : '')))
 
   const design = select([['indigo', '靛蓝'], ['gray', '石灰']], project.color)
   const badge = select(Object.entries(badgeLabels),project.badge)
@@ -187,7 +189,8 @@ function renderOrganizer(project) {
   badge.addEventListener('change',updateDesignImpact)
   const designBar = element('div', '', { className: 'actions' })
   designBar.append(caption('公共配色', design),caption('公共图案',badge), applyDesign, designImpact)
-  team.append(designBar, button('刷新确认进度', async () => renderOrganizer(await request(projectPath(project,'project')))))
+  if (!project.hasPublishedProof) team.append(designBar)
+  team.append(button('刷新确认进度', async () => renderOrganizer(await request(projectPath(project,'project')))))
   if (project.lastChange) team.append(element('p','修订 R'+project.lastChange.revision+'：'+formatChanges(project.lastChange.changes)))
   if (project.lastChange) {
     const log = element('ol')
@@ -212,6 +215,42 @@ function renderOrganizer(project) {
   const checkout = element('section', '', { className: 'checkout' })
   const mode = project.mode === 'simulation' ? '本地模拟 · 不扣款' : '爱猹收沙箱 · 不扣款'
   checkout.append(element('h2', '确认与交付'), element('p', mode + ' · ¥19.90 / 项目（试点价）'))
+  if (project.hasPublishedProof) {
+    const reload = async () => renderOrganizer(await request(projectPath(project, 'project')))
+    if (project.frozenVersion) {
+      checkout.append(element('p', project.frozenVersion + ' 已冻结'))
+    } else {
+      checkout.append(button('检查当前四视图', async () => {
+        message('正在用本机 Edge 检查当前四视图…')
+        await request(projectPath(project, 'preflight'), { revision: project.revision })
+        await reload()
+        message('')
+      }))
+      const blockers = element('ul')
+      for (const reason of project.freezeBlockers) blockers.append(element('li', reason))
+      const freeze = button('冻结已确认的四视图', async () => {
+        await request(projectPath(project, 'freeze'), { revision: project.revision })
+        await reload()
+      })
+      freeze.disabled = project.freezeBlockers.length > 0
+      checkout.append(blockers, freeze)
+    }
+    const report = project.inspection
+    if (report && !report.error) {
+      checkout.append(element('p', report.conclusion +
+        ' · ' + report.browser), element('p', report.criteria))
+    }
+    for (const version of project.frozenProofs) {
+      const record = element('p')
+      record.append(link('查看 ' + version + ' 四视图冻结记录', projectPath(project, 'snapshots/' + version)))
+      const downloads = element('div', '', { className: 'actions' })
+      for (const [name, label] of Object.entries({
+        'proof.pdf':'四视图 PDF', 'proof.svg':'四视图 SVG', 'roster.csv':'确认名单 CSV',
+        'instructions.txt':'打样说明 TXT', 'manifest.json':'清单 JSON', 'supplier-check.html':'离线核对页'
+      })) downloads.append(link('下载 ' + label, projectPath(project, 'supplier/' + version + '/' + name), false))
+      checkout.append(record, downloads)
+    }
+  }
   if (!project.unlocked) {
     const purchase = element('p')
     checkout.append(button(project.mode === 'simulation' ? '模拟付款并解锁本单' : '获取购买入口 / 核查权益', async () => {
@@ -234,21 +273,22 @@ function renderOrganizer(project) {
       const exports = element('div', '', { className: 'actions' })
       exports.append(link('查看可打印校对稿', path + 'proof.html'),
         link('下载校对稿 HTML', path + 'proof.html?download=1', false),
-        link('下载名单 CSV', path + 'roster.csv', false), link('下载确认清单 JSON', path + 'manifest.json', false))
+        link('下载名单 CSV', path + 'roster.csv', false), link('下载确认清单 JSON', path + 'manifest.json', false),
+        link('下载供应商核对页', path + 'supplier-check.html', false))
       checkout.append(element('p', '交付版本 ' + project.exportVersion), exports)
-    } else if (ready === project.members.length) {
+    } else if (!project.hasPublishedProof && ready === project.members.length) {
       checkout.append(button('冻结并生成供应商文件', async () => {
         await request(projectPath(project,'freeze'), { revision: project.revision })
         renderOrganizer(await request(projectPath(project,'project')))
       }))
-    } else {
+    } else if (!project.hasPublishedProof) {
       checkout.append(element('p', '名单无错项且所有人确认后，即可冻结并导出同一版本。'))
     }
   }
   const anchor = link('查看本单交付', '#delivery', false)
   anchor.className = 'jump'
   checkout.id = 'delivery'
-  const studio = link('打开四视图编辑器与整队预检', '/studio')
+  const studio = link('打开四视图编辑器与整队预检', '/studio?project=' + encodeURIComponent(project.id))
   studio.className = 'jump'
   header.append(anchor, ' ', studio)
   app.replaceChildren(header, team, list, checkout)
@@ -257,8 +297,23 @@ function renderOrganizer(project) {
 function renderMember(result) {
   const { member } = result
   const card = element('section', '', { className: 'member-view' })
-  card.append(element('h1', '确认我的团服'), element('p', result.team + ' · ' + result.garment),
-    garment(member, result.color, result.badge), element('h2', member.nickname + ' · ' + member.number + ' · ' + member.size + ' 码'),
+  card.append(element('h1', '确认我的团服'), element('p', result.team + ' · ' + result.garment))
+  if (result.design) {
+    card.append(element('p', '已发布四视图 · 设计版本 ' + result.designVersion))
+    const gallery = element('div', '', { className: 'proof-views' })
+    for (const [side, label] of Object.entries({ front: '正面', back: '背面', left: '左袖', right: '右袖' })) {
+      const figure = element('figure')
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+      svg.setAttribute('viewBox', '0 0 600 550')
+      svg.setAttribute('role', 'img')
+      svg.setAttribute('aria-label', label)
+      svg.innerHTML = picture(side, result.design, 'member-' + side + '-')
+      figure.append(element('figcaption', label), svg)
+      gallery.append(figure)
+    }
+    card.append(gallery)
+  } else card.append(garment(member, result.color, result.badge))
+  card.append(element('h2', member.nickname + ' · ' + member.number + ' · ' + member.size + ' 码'),
     element('p', approvalText(member), { className: member.ready ? 'good' : 'muted' }))
   if (member.issues.length) card.append(element('p', member.issues.join(' · ') + '，请联系队长修改。', { className: 'error' }))
   if (member.differences.length) card.append(element('p','相对上次确认：'+formatChanges(member.differences)))

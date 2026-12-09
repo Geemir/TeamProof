@@ -1,5 +1,5 @@
 import {
-  template,
+  openStudioDraft,
   readProject,
   buildLayout,
   checkBoxes,
@@ -10,34 +10,70 @@ import { picture } from '/studio-render.js'
 import { mountPreflight } from '/preflight-panel.js'
 
 const $ = (id) => document.getElementById(id)
-const {namespace} = await fetch('/api/studio/context').then(response=>response.json())
+const {namespace, projectId, published, revision: openedRevision} =
+  await fetch('/api/studio/context').then(response => response.json())
+const intendedProject = new URLSearchParams(location.search).get('project')
+const canPublish = projectId && (!intendedProject || intendedProject === projectId)
 const storageKey = namespace + 'teamproof.studio.v1'
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
-let project = template()
-let orderId = crypto.randomUUID()
 let revision = 0
 let svgCount = 0
 const info = (message) => {
   $('notice').textContent = message
 }
 
+const context = { published, revision: openedRevision }
+let draft
 try {
-  const saved = JSON.parse(localStorage.getItem(storageKey))
-  if (saved && uuid.test(saved.orderId)) {
-    project = readProject(saved.project)
-    orderId = saved.orderId
-  }
+  draft = openStudioDraft(context, JSON.parse(localStorage.getItem(storageKey)))
 } catch {
-  info('未能读取本机草稿，已打开三人试单模板')
+  draft = openStudioDraft(context)
+  info('未能读取本机草稿，已打开项目初始稿')
 }
+let { project, baseRevision, orderId, bindings: initialBindings } = draft
+let currentRevision = openedRevision
 
-const preflight = mountPreflight(() => ({ project, orderId, namespace }), () =>
-  localStorage.setItem(storageKey, JSON.stringify({ orderId, project })))
+function saveDraft() {
+  localStorage.setItem(storageKey, JSON.stringify({ orderId, project, baseRevision, bindings: preflight.bindings() }))
+}
+const preflight = mountPreflight(() => ({ project, orderId, namespace }), saveDraft)
+
+function showTarget() {
+  const version = n => 'R' + String(n).padStart(2, '0')
+  $('target').textContent = canPublish ? '目标项目 ' + projectId + ' · 当前修订 ' + version(currentRevision) +
+    (baseRevision === null ? ' · 此草稿缺少基准修订' : ' · 草稿依据修订 ' + version(baseRevision)) :
+    '本机草稿。请从目标项目的组织者页面进入以发布。'
+  $('review').hidden = !canPublish || baseRevision === currentRevision
+  $('review').textContent = '已按 ' + version(currentRevision) + ' 重新校对当前草稿'
+  $('publish').hidden = !canPublish
+  $('publish').disabled = !canPublish || baseRevision === null
+}
+$('review').onclick = () => {
+  baseRevision = currentRevision
+  showTarget()
+  keep('已记录校对基准。确认后可发布当前草稿。')
+}
+$('publish').onclick = async () => {
+  if (!canPublish || baseRevision === null) return
+  $('publish').disabled = true
+  try {
+    const response = await fetch('/api/projects/' + encodeURIComponent(projectId) + '/publish-proof', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ revision: baseRevision, design: project, bindings: preflight.bindings() })
+    })
+    const result = await response.json()
+    if (!response.ok) throw Error(result.error)
+    baseRevision = result.revision
+    currentRevision = result.revision
+    keep('成员校对稿已发布')
+  } catch (error) { info(error.message) }
+  finally { showTarget() }
+}
 
 function keep(message) {
   preflight.designChanged()
   try {
-    localStorage.setItem(storageKey, JSON.stringify({ orderId, project }))
+    saveDraft()
     info(message)
   } catch {
     info(message + '。本机存储空间不足，请下载项目文件')
@@ -252,3 +288,5 @@ $('brief').onsubmit = async (event) => {
   }
 }
 refresh()
+if (initialBindings) preflight.useBindings(initialBindings)
+showTarget()

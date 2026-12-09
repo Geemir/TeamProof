@@ -1,6 +1,7 @@
 import { artwork } from './studio-render.js'
 import { inspectArc, inspectInk, rosterFindings } from '../src/preflight.js'
-import { views } from '../src/studio.js'
+import { views, personalized } from '../src/studio.js'
+export { personalized }
 
 export const defaultAreas = {
   front: { x: 165, y: 100, width: 270, height: 360 },
@@ -11,6 +12,17 @@ export const defaultAreas = {
 export async function digest(value) {
   const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(value)))
   return Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+export async function inspectPublished({ design, bindings, rows }) {
+  for (const layer of Object.values(design.views).flat()) {
+    if (layer.kind !== 'image') continue
+    const image = new Image()
+    image.src = layer.src
+    try { await image.decode() } catch { throw Error('图层图片解码失败：' + layer.id) }
+  }
+  const { issues } = await inspectProject(design, { bindings, areas: defaultAreas, arcs: {} }, rows)
+  return { issues, areas: defaultAreas }
 }
 
 // 以画布单位 1:1 栅格化实际 SVG。四周的保护像素可发现越过整张画布的墨迹。
@@ -56,16 +68,6 @@ async function rasterize(layer, project, ctx) {
       alpha[y * width + x] = data[((y + top) * w + x + left) * 4 + 3] >= 16 ? 1 : 0
     }
   return { id: layer.id, x: left - 2, y: top - 2, w: width, h: height, alpha }
-}
-
-export function personalized(project, row, bindings) {
-  if (!row) return project
-  const back = project.views.back.map((layer) => {
-    if (layer.id === bindings.nickname) return { ...layer, text: row.printedNickname }
-    if (layer.id === bindings.number) return { ...layer, text: row.printedNumber }
-    return layer
-  })
-  return { ...project, views: { ...project.views, back } }
 }
 
 export async function inspectProject(project, config, rows, alive = () => true) {

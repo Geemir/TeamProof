@@ -8,6 +8,11 @@ import { organizationStores } from './src/organizations.js'
 import { badgeLabels, differences, planChange, printValues } from './src/changes.js'
 import { createSandboxPayment, sandboxUnlock } from './src/payment.js'
 import { deliveryFiles, freezeSnapshot } from './src/delivery.js'
+import { personalized, publication } from './src/studio.js'
+import { isDeepStrictEqual } from 'node:util'
+import { inspectInEdge } from './src/edge-preflight.js'
+import { supplierPackages, supplierTypes } from './src/supplier-package.js'
+import { rules, currentInspection, freezeBlockers, freezeFourViews, versionOf } from './src/proof-freeze.js'
 
 const assets = new Map([
   ['/', ['web/index.html', 'text/html']],
@@ -17,6 +22,7 @@ const assets = new Map([
   ['/studio-render.js', ['web/studio-render.js', 'text/javascript']],
   ['/preflight-panel.js', ['web/preflight-panel.js', 'text/javascript']],
   ['/inspect-print.js', ['web/inspect-print.js', 'text/javascript']],
+  ['/supplier-art.js', ['web/supplier-art.js', 'text/javascript']],
   ['/src/preflight.js', ['src/preflight.js', 'text/javascript']],
   ['/examples/preflight.csv', ['examples/preflight.csv', 'text/csv']],
   ['/src/studio.js', ['src/studio.js', 'text/javascript']],
@@ -35,7 +41,7 @@ function json(response, result, code = 200) {
   response.end(JSON.stringify(result))
 }
 
-async function jsonBody(request, origin) {
+async function jsonBody(request, origin, limit = 4096) {
   if ((request.headers.origin && request.headers.origin !== origin) ||
     request.headers['content-type']?.split(';')[0] !== 'application/json') {
     throw error(403, '请从当前页面提交')
@@ -44,7 +50,7 @@ async function jsonBody(request, origin) {
   const chunks = []
   for await (const chunk of request) {
     length += chunk.length
-    if (length > 4096) throw error(413, '请求数据太长')
+    if (length > limit) throw error(413, '请求数据太长')
     chunks.push(chunk)
   }
   try {
@@ -78,20 +84,29 @@ function projectView(state) {
     ...memberView(project, member, issues.get(member.id)),
     link: state.payment.unlocked ? '/member/' + state.memberTokens[member.id] : null
   }))
-  const version = 'R' + String(project.revision).padStart(2, '0')
+  const version = versionOf(project.revision)
+  const snapshot = state.snapshots[version]
   return {
     id: project.id, name: project.name, garment: project.garment,
     organization: state.organization, badge: project.badge ?? 'none', lastChange: state.history?.at(-1) ?? null,
     revision: project.revision, designVersion: project.designVersion, color: project.color,
     unlocked: state.payment.unlocked,
-    exportVersion: state.snapshots[version] ? version : null,
+    hasPublishedProof: !!project.publishedProof,
+    exportVersion: snapshot && !snapshot.kind ? version : null,
+    ...(project.publishedProof && {
+      inspection: currentInspection(state), freezeBlockers: freezeBlockers(state),
+      frozenVersion: snapshot?.kind === 'four-view' ? version : null,
+      frozenProofs: Object.keys(state.snapshots).filter(key => state.snapshots[key].kind === 'four-view')
+    }),
     members
   }
 }
 
-export function createTeamProofServer({ dataFile, payment = null }) {
+export function createTeamProofServer({ dataFile, payment = null, inspect = inspectInEdge, renderSupplier }) {
+  const supplierFile = supplierPackages(dataFile, renderSupplier)
   const registry = organizationStores(dataFile)
   const unlockers = new WeakMap()
+  const checking = new WeakMap()
   const mode = payment ? 'sandbox' : 'simulation'
 
   async function handleRequest(request, response, origin) {
@@ -117,10 +132,16 @@ export function createTeamProofServer({ dataFile, payment = null }) {
         return
       }
 
+      if (pathname === '/canvas-check' && method === 'GET') {
+        return response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end('<!doctype html><title>画布预检</title>')
+      }
       if (pathname === '/api/studio/candidates') return await studioCandidates(request, response)
       if (pathname === '/api/studio/context' && method === 'GET') {
         const namespace = ownerStore === registry.primary ? '' : (ownerStore?.read().organization.id ?? 'guest') + '.'
-        return json(response, { namespace })
+        const project = ownerStore?.read().project
+        return json(response, { namespace, ...(project && {
+          projectId: project.id, revision: project.revision, published: project.publishedProof ?? null
+        }) })
       }
 
       const memberPage = /^\/member\/[\w-]+$/.test(pathname)
@@ -156,6 +177,12 @@ export function createTeamProofServer({ dataFile, payment = null }) {
         const member = project.members.find(person => person.id === memberId)
         return json(response, {
           team: project.name, garment: project.garment, color: project.color, badge: project.badge ?? 'none',
+          ...(project.publishedProof && {
+            designVersion: project.designVersion,
+            design: personalized(project.publishedProof.design, {
+              printedNickname: member.nickname, printedNumber: member.number
+            }, project.publishedProof.bindings)
+          }),
           member: memberView(project, member, rosterErrors(project.members).get(member.id))
         })
       }
@@ -179,10 +206,32 @@ export function createTeamProofServer({ dataFile, payment = null }) {
         return json(response, state.history ?? [])
       }
 
-      const exportRoute = pathname.match(/^\/api\/export\/(R\d+)\/(proof\.html|roster\.csv|manifest\.json)$/)
-      if (method === 'GET' && exportRoute) {
-        const snapshot = state.snapshots[exportRoute[1]]
-        if (!snapshot) throw error(404, '找不到已冻结的版本')
+      const frozen = pathname.match(/^\/api\/snapshots\/(R\d+)$/)
+      if (frozen && method === 'GET') {
+        const snapshot = state.snapshots[frozen[1]]
+        if (snapshot?.kind !== 'four-view') throw error(404, '找不到四视图冻结记录')
+        return json(response, snapshot)
+      }
+      const exportRoute = pathname.match(/^\/api\/export\/(R\d+)\/(proof\.html|roster\.csv|manifest\.json|supplier-check\.html)$/)
+      const supplierRoute = pathname.match(/^\/api\/supplier\/(R\d+)\/([\w.-]+)$/)
+      if (method === 'GET' && (exportRoute || supplierRoute)) {
+        const [, version, name] = exportRoute ?? supplierRoute
+        const snapshot = state.snapshots[version]
+        if (!snapshot || (supplierRoute ? snapshot.kind !== 'four-view' : snapshot.kind)) throw error(404, '该版本没有可下载的供应商文件')
+        if (name === 'supplier-check.html') {
+          const [page, script] = await Promise.all(['supplier-check.html', 'supplier-check.js'].map(name =>
+            readFile(new URL('./web/' + name, import.meta.url), 'utf8')))
+          response.setHeader('Content-Type', 'text/html; charset=utf-8')
+          response.setHeader('Content-Disposition', 'attachment; filename="supplier-check.html"')
+          return response.end(page.replace('/* inline verifier */', () => script))
+        }
+        if (supplierRoute) {
+          if (!Object.hasOwn(supplierTypes, name)) throw error(404, '没有此交付文件')
+          const bytes = await supplierFile(snapshot, name, origin)
+          response.setHeader('Content-Type', supplierTypes[name])
+          response.setHeader('Content-Disposition', 'attachment; filename="' + snapshot.projectId + '-' + version + '-' + name + '"')
+          return response.end(bytes)
+        }
         const file = deliveryFiles(snapshot)[exportRoute[2]]
         response.setHeader('Content-Type', file.type)
         if (exportRoute[2] !== 'proof.html' || searchParams.has('download')) {
@@ -192,7 +241,35 @@ export function createTeamProofServer({ dataFile, payment = null }) {
       }
 
       if (method !== 'POST') throw error(404, '找不到接口')
-      const body = await jsonBody(request, origin)
+      const publish = pathname === '/api/publish-proof'
+      if (publish && !scoped) throw error(403, '请从目标项目的编辑器发布')
+      const body = await jsonBody(request, origin, publish ? 12 * 1024 * 1024 : 4096)
+      if (pathname === '/api/preflight') {
+        const { project, organization } = store.read()
+        if (Object.keys(body).some(key => key !== 'revision')) throw error(400, '预检只接受项目修订号')
+        if (!project.publishedProof || body.revision !== project.revision) throw error(409, '请刷新并检查当前已发布稿')
+        const frozenProof = store.read().snapshots[versionOf(project.revision)]
+        if (frozenProof?.kind === 'four-view') return json(response, frozenProof.inspection)
+        if (checking.has(store)) throw error(409, '该项目正在预检，请稍后刷新')
+        checking.set(store, true)
+        try {
+          store.update(draft => { delete draft.inspection })
+          let result
+          try {
+            result = await inspect(project, origin)
+            result.conclusion = result.issues.length ? '画布预检有阻断' : '通过本机四视图画布预检'
+          }
+          catch (cause) { result = { error: cause.message || '执行器未返回结果' } }
+          const report = store.update(draft => {
+            if (draft.project.revision !== project.revision) throw error(409, '检查期间项目已修改，请重新预检')
+            draft.inspection = { ...result, rules, organizationId: organization.id, projectId: project.id,
+              revision: project.revision, checkedAt: new Date().toISOString(),
+              criteria: '600 × 550 画布；固定四个矩形印区；公共视图和逐人背印；墨迹越界与叠印均阻断' }
+            return draft.inspection
+          })
+          return json(response, report)
+        } finally { checking.delete(store) }
+      }
       if (pathname === '/api/unlock') {
         if (payment) {
           try {
@@ -206,11 +283,33 @@ export function createTeamProofServer({ dataFile, payment = null }) {
         return json(response, { unlocked: true })
       }
 
-      if (!['/api/edit', '/api/design', '/api/freeze'].includes(pathname)) throw error(404, '找不到接口')
+      if (!publish && !['/api/edit', '/api/design', '/api/freeze'].includes(pathname)) throw error(404, '找不到接口')
       const result = store.update(draft => {
         const { project } = draft
         if (body.revision !== project.revision) throw error(409, '项目已有人修改，请刷新后再提交')
+        if (publish) {
+          let proof
+          try { proof = publication(body.design, body.bindings) }
+          catch (cause) { throw error(400, cause.message) }
+          if (!isDeepStrictEqual(proof, project.publishedProof)) {
+            const before = project.designVersion
+            for (const member of project.members) {
+              if (!member.confirmedValues && status(project, member) === '已确认') {
+                member.confirmedValues = printValues(project, member)
+              }
+            }
+            project.publishedProof = proof
+            project.designVersion++
+            project.revision++
+            draft.history ??= []
+            draft.history.push({ revision: project.revision, at: new Date().toISOString(),
+              changes: [{ field: 'proof', before, after: project.designVersion }],
+              affectedIds: project.members.map(m => m.id) })
+          }
+          return { revision: project.revision }
+        }
         if (pathname === '/api/freeze') {
+          if (project.publishedProof) return freezeFourViews(draft)
           const blockers = [...rosterErrors(project.members).values()].flat()
           if (!draft.payment.unlocked) throw error(409, '请先解锁本单')
           if (blockers.length) throw error(409, '名单存在阻断项，请先修正')
@@ -224,6 +323,7 @@ export function createTeamProofServer({ dataFile, payment = null }) {
         const design = pathname === '/api/design'
         const member = design ? null : project.members.find(person => person.id === body.id)
         if (design) {
+          if (project.publishedProof) throw error(409, '请在四视图编辑器修改并发布公共设计')
           if (!['indigo','gray'].includes(body.color) || (body.badge !== undefined &&
               (typeof body.badge !== 'string' || !Object.hasOwn(badgeLabels,body.badge)))) throw error(400,'未知公共设计')
         } else {
@@ -254,7 +354,8 @@ export function createTeamProofServer({ dataFile, payment = null }) {
       })
       return json(response, pathname === '/api/freeze' ? result : { ...result, mode })
     } catch (cause) {
-      if (!response.headersSent) json(response, { error: cause.statusCode ? cause.message : '服务暂时无法完成请求' }, cause.statusCode ?? 500)
+      if (!response.headersSent) json(response, { error: cause.statusCode ? cause.message : '服务暂时无法完成请求',
+        ...(cause.blockers && { blockers: cause.blockers }) }, cause.statusCode ?? 500)
       else response.end()
     }
   }

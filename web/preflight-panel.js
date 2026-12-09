@@ -1,7 +1,7 @@
 import { readRoster } from '/src/preflight.js'
-import { views } from '/src/studio.js'
+import { views, personalized } from '/src/studio.js'
 import { picture } from './studio-render.js'
-import { defaultAreas, inspectProject, personalized } from './inspect-print.js'
+import { defaultAreas, inspectProject } from './inspect-print.js'
 
 const $ = (id) => document.getElementById(id)
 const element = (tag, text) => Object.assign(document.createElement(tag), { textContent: text })
@@ -359,6 +359,12 @@ export function mountPreflight(getStudio, saveStudio) {
   }
   return {
     syncView,
+    bindings: () => ({ ...cfg.bindings }),
+    useBindings(bindings) {
+      cfg.bindings = { ...bindings }
+      invalidate()
+      syncView()
+    },
     designChanged() {
       invalidate()
       syncView()
