@@ -8,7 +8,23 @@ import { Readable } from 'node:stream'
 import { createTeamProofServer } from '../server.js'
 import { provisionOrganization } from '../src/organizations.js'
 import { openProjectStore } from '../src/store.js'
-import { createSandboxPayment, sandboxUnlock } from '../src/payment.js'
+import { createSandboxPayment, paymentSettings, sandboxUnlock } from '../src/payment.js'
+
+test('模拟、沙箱和正式服务使用各自的订单文件，缺项或混用时拒绝启动', () => {
+  assert.deepEqual(paymentSettings({}), { mode: 'simulation', filename: 'simulation.json', credentials: null })
+  for (const mode of ['sandbox', 'live']) {
+    const prefix = 'TEAMPROOF_WATCHA_' + mode.toUpperCase()
+    const pair = { [prefix + '_KEY']: 'mock-key', [prefix + '_ENTITLEMENT_ID']: 'ent_mock' }
+    assert.deepEqual(paymentSettings(pair), {
+      mode, filename: mode + '.json', credentials: { key: 'mock-key', entitlementId: 'ent_mock' }
+    })
+    assert.throws(() => paymentSettings({ [prefix + '_KEY']: 'mock-key' }), /同时配置/)
+  }
+  assert.throws(() => paymentSettings({
+    TEAMPROOF_WATCHA_SANDBOX_KEY: 'sandbox-mock',
+    TEAMPROOF_WATCHA_LIVE_ENTITLEMENT_ID: 'ent_live'
+  }), /不同服务实例/)
+})
 
 async function start(dataFile, payment) {
   const { handleRequest, organizerPath } = createTeamProofServer({ dataFile, payment })

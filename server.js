@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url'
 import { approve, previewKey, reviseMember, rosterErrors, sizes, status } from './src/proof.js'
 import { organizationStores } from './src/organizations.js'
 import { badgeLabels, differences, planChange, printValues } from './src/changes.js'
-import { createSandboxPayment, sandboxUnlock } from './src/payment.js'
+import { createWatchaPayment, paymentSettings, sandboxUnlock } from './src/payment.js'
 import { deliveryFiles, freezeSnapshot } from './src/delivery.js'
 import { personalized, publication } from './src/studio.js'
 import { isDeepStrictEqual } from 'node:util'
@@ -102,12 +102,12 @@ function projectView(state) {
   }
 }
 
-export function createTeamProofServer({ dataFile, payment = null, inspect = inspectInEdge, renderSupplier }) {
+export function createTeamProofServer({ dataFile, payment = null, mode = payment ? 'sandbox' : 'simulation', inspect = inspectInEdge, renderSupplier }) {
   const supplierFile = supplierPackages(dataFile, renderSupplier)
   const registry = organizationStores(dataFile)
   const unlockers = new WeakMap()
   const checking = new WeakMap()
-  const mode = payment ? 'sandbox' : 'simulation'
+  if (Boolean(payment) !== ['sandbox', 'live'].includes(mode)) throw Error('支付模式与服务端配置不一致')
 
   async function handleRequest(request, response, origin) {
     try {
@@ -367,15 +367,14 @@ export function createTeamProofServer({ dataFile, payment = null, inspect = insp
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  const key = process.env.TEAMPROOF_WATCHA_SANDBOX_KEY
-  const entitlementId = process.env.TEAMPROOF_WATCHA_SANDBOX_ENTITLEMENT_ID
-  if (Boolean(key) !== Boolean(entitlementId)) throw new Error('爱猹收沙箱需要同时配置服务端 Key 与权益 ID')
-  const payment = key ? createSandboxPayment({ key, entitlementId }) : null
-  const file = payment ? 'sandbox.json' : 'simulation.json'
-  const dataFile = resolve(process.env.TEAMPROOF_DATA_DIR || '.teamproof', file)
-  const { server, organizerPath } = createTeamProofServer({ dataFile, payment })
+  const { mode, filename, credentials } = paymentSettings(process.env)
+  const payment = credentials ? createWatchaPayment(credentials) : null
+  const dataFile = resolve(process.env.TEAMPROOF_DATA_DIR || '.teamproof', filename)
+  const { server, organizerPath } = createTeamProofServer({ dataFile, payment, mode })
   server.listen(Number(process.env.PORT ?? 3000), '127.0.0.1', () => {
     console.log('队样组织者入口 http://127.0.0.1:' + server.address().port + organizerPath)
-    console.log(payment ? '支付模式：爱猹收沙箱' : '支付模式：本地模拟，无真实扣款')
+    console.log('支付模式：' + {
+      simulation: '本地模拟，无真实扣款', sandbox: '爱猹收沙箱', live: '爱猹收正式收款'
+    }[mode])
   })
 }

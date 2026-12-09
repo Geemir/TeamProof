@@ -17,7 +17,26 @@ export function watchaPurchaseUrl(value) {
   }
 }
 
-export function createSandboxPayment({ key, entitlementId, fetcher = fetch }) {
+export function paymentSettings(env) {
+  const sandbox = {
+    key: env.TEAMPROOF_WATCHA_SANDBOX_KEY,
+    entitlementId: env.TEAMPROOF_WATCHA_SANDBOX_ENTITLEMENT_ID
+  }
+  const live = {
+    key: env.TEAMPROOF_WATCHA_LIVE_KEY,
+    entitlementId: env.TEAMPROOF_WATCHA_LIVE_ENTITLEMENT_ID
+  }
+  const hasSandbox = Boolean(sandbox.key || sandbox.entitlementId)
+  const hasLive = Boolean(live.key || live.entitlementId)
+  if (hasSandbox && hasLive) throw Error('爱猹收沙箱与正式配置须在不同服务实例使用')
+
+  if (!hasSandbox && !hasLive) return { mode: 'simulation', filename: 'simulation.json', credentials: null }
+  const credentials = hasLive ? live : sandbox
+  if (!credentials.key || !credentials.entitlementId) throw Error('请同时配置同一环境的爱猹收 Key 和权益 ID')
+  return { mode: hasLive ? 'live' : 'sandbox', filename: hasLive ? 'live.json' : 'sandbox.json', credentials }
+}
+
+export function createWatchaPayment({ key, entitlementId, fetcher = fetch }) {
   async function call(operation, values) {
     let response
     try {
@@ -36,7 +55,7 @@ export function createSandboxPayment({ key, entitlementId, fetcher = fetch }) {
     } catch {
       throw new Error('爱猹收请求暂时无法确认，请稍后重试')
     }
-    throw new Error('爱猹收未返回有效结果，请检查沙箱配置')
+    throw new Error('爱猹收未返回有效结果，请检查爱猹收配置')
   }
 
   return {
@@ -45,7 +64,7 @@ export function createSandboxPayment({ key, entitlementId, fetcher = fetch }) {
       if (!result || !validQuota(result.entitlement) ||
         !['granted', 'purchase_required', 'unavailable'].includes(result.access) ||
         (result.access === 'unavailable' && result.reason?.code !== 'purchasing_suspended')) {
-        throw new Error('沙箱未返回可核验的额度，请检查商品类型')
+        throw new Error('爱猹收未返回可核验的额度，请检查商品类型')
       }
       return {
         remaining: result.entitlement.remaining,
@@ -66,6 +85,8 @@ export function createSandboxPayment({ key, entitlementId, fetcher = fetch }) {
     }
   }
 }
+
+export const createSandboxPayment = createWatchaPayment
 
 export function sandboxUnlock(store, payment) {
   let inFlight

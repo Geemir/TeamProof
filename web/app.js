@@ -213,7 +213,9 @@ function renderOrganizer(project) {
   list.append(...project.members.map((member, index) => memberCard(project, member, index)))
 
   const checkout = element('section', '', { className: 'checkout' })
-  const mode = project.mode === 'simulation' ? '本地模拟 · 不扣款' : '爱猹收沙箱 · 不扣款'
+  const mode = {
+    simulation: '本地模拟 · 不扣款', sandbox: '爱猹收沙箱 · 不扣款', live: '爱猹收 · 支付宝正式付款'
+  }[project.mode]
   checkout.append(element('h2', '确认与交付'), element('p', mode + ' · ¥19.90 / 项目（试点价）'))
   if (project.hasPublishedProof) {
     const reload = async () => renderOrganizer(await request(projectPath(project, 'project')))
@@ -259,8 +261,9 @@ function renderOrganizer(project) {
         renderOrganizer(await request(projectPath(project,'project')))
         message('本单已解锁，可以发出成员确认链接')
       } else if (result.purchaseUrl) {
-        purchase.replaceChildren(link('打开沙箱购买页', result.purchaseUrl))
-        message('完成沙箱购买后，回到这里重新核查权益')
+        const live = project.mode === 'live'
+        purchase.replaceChildren(link(live ? '打开支付宝购买页' : '打开沙箱购买页', result.purchaseUrl))
+        message(live ? '完成付款后，回到这里重新核查权益' : '完成沙箱购买后，回到这里重新核查权益')
       } else {
         purchase.replaceChildren()
         message('当前没有可用额度或购买入口，请稍后重试')
